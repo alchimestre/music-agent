@@ -21,3 +21,4 @@ build/
 pysidedeploy.spec
 packaging/windows/payload/
 .nuitka-cache/
+node_modules/

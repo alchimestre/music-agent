@@ -1,0 +1,27 @@
+{
+  "name": "music-agent",
+  "version": "0.1.0",
+  "description": "Acquire, process and import tracks into a rekordbox collection: Soulseek, loudness normalization, tagging from MusicBrainz",
+  "license": "MIT",
+  "type": "module",
+  "repository": "https://github.com/alchimestre/music-agent",
+  "bin": {
+    "music-agent": "src/cli.ts",
+    "music-agent-mcp": "src/mcp_server.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "node-taglib-sharp": "6.0.3",
+    "proper-lockfile": "4.1.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "@types/proper-lockfile": "4.1.4",
+    "typescript": "7.0.2"
+  }
+}
