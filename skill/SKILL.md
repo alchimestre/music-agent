@@ -478,9 +478,11 @@ A pass that is interrupted, or refused a placement, leaves a shell behind: an in
 which is incomplete by definition, and a converted file no record points at any more. Neither is anything a
 later pass will pick up, and both read as work in progress to whoever opens the folder.
 
-`run` clears the interrupted transfers itself and lists the rest rather than deleting them, because a loose
-file could still be wanted. Nothing a record names is in the list — that file is a track a pass still owes —
-and no lane is touched. The collection is not read or written.
+A pass ends by cancelling every daemon transfer its run started and did not land, and claims any that landed
+for a track still waiting on a file. `run` then removes what that run's own transfers left in staging — the
+`.part` of a cancelled one, and a finished copy no record names once its track is placed — and lists the rest
+rather than deleting it, because a loose file could still be wanted. Nothing a record names is in the list —
+that file is a track a pass still owes — and no lane is touched. The collection is not read or written.
 
 **Done when** a second `sweep` finds nothing.
 

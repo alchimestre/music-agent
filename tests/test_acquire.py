@@ -458,7 +458,8 @@ def test_a_transfer_is_asked_about_on_the_passs_own_interval(tmp_path):
     assert max(slept) < 30, "the server's own thirty-second ask is not obeyed"
     assert sum(slept) == pytest.approx(acquire.QUEUE_BUDGET, abs=0.05), \
         "the waits add up to the budget, not to a multiple of the poll"
-    assert tools_called(calls).count("download.list") == len(slept)
+    polls = tools_called(calls)[:tools_called(calls).index("download.cancel")]
+    assert polls.count("download.list") == len(slept)
 
 
 def test_a_finished_transfer_whose_file_never_appears_is_given_its_grace(tmp_path):
@@ -477,7 +478,8 @@ def test_a_finished_transfer_whose_file_never_appears_is_given_its_grace(tmp_pat
 
     assert summary.failed == [1], "a completed transfer with no file is not the peer's refusal"
     assert sum(slept) == pytest.approx(acquire.FINISHED_GRACE, abs=0.01)
-    assert tools_called(calls).count("download.list") == 2, "asked again, then given up on"
+    polls = tools_called(calls)[:tools_called(calls).index("download.cancel")]
+    assert polls.count("download.list") == 2, "asked again, then given up on"
 
 
 def test_every_candidate_failing_closes_the_track(tmp_path):

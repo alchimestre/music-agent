@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from . import acquire, exporting, library, peers, process, reference, slsk, sweep
 from . import config as config_module
@@ -48,6 +49,43 @@ def _ready(daemon: slsk.Daemon, config: config_module.Config) -> None:
               file=sys.stderr)
 
 
-def clear_partial_transfers(config: config_module.Config, *, log=print) -> int:
+def clear_staging(config: config_module.Config, job: state.Job, *, log=print) -> int:
+    """Remove what this job's own transfers left in staging; report everything else staging holds.
+
+    A partial file goes once the daemon has confirmed cancelling its transfer, and a finished file no record
+    names is a superseded copy, removed once its track is placed. Nothing else is touched.
+    """
+    started, cancelled = _transfers(job)
     leftovers = sweep.find(config)
-    return sweep.clear(sweep.Leftovers(leftovers.partial, ()), log=log)
+    ours = [path for path in leftovers.all if _downloaded_by(path, started, cancelled)]
+    others = sweep.Leftovers([path for path in leftovers.partial if path not in ours],
+                             [path for path in leftovers.loose if path not in ours])
+    if others.all:
+        log("left in staging, no settled transfer of this run accounts for it — `music-agent sweep` "
+            "decides:\n" + others.report())
+    return sweep.clear(sweep.Leftovers((), ours), log=log)
+
+
+def _transfers(job: state.Job) -> tuple[dict[Path, state.Record | None], set[Path]]:
+    """Where each transfer the job started lands, with its track; and which of those it last cancelled."""
+    records = {record.idx: record for record in job.records()}
+    started: dict[Path, state.Record | None] = {}
+    landing: dict[tuple[str, str], Path] = {}
+    cancelled: set[Path] = set()
+    for event in job.events():
+        key = (str(event.get("peer")), str(event.get("remote_file")))
+        if event.get("event") == state.TRANSFER_STARTED_EVENT and event.get("local_path"):
+            path = Path(event["local_path"]).resolve()
+            landing[key] = path
+            started[path] = records.get(event.get("idx"))
+            cancelled.discard(path)
+        elif event.get("event") == state.TRANSFER_CANCELLED_EVENT and key in landing:
+            cancelled.add(landing[key])
+    return started, cancelled
+
+
+def _downloaded_by(path: Path, started: dict[Path, state.Record | None], cancelled: set[Path]) -> bool:
+    if path.name.endswith(sweep.PART):
+        return Path(str(path).removesuffix(sweep.PART)).resolve() in cancelled
+    record = started.get(path.resolve())
+    return record is not None and record.status in state.FINISHED
