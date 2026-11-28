@@ -18,9 +18,11 @@ from pathlib import PurePosixPath
 from .parsing import (
     appears_in,
     artist_appears,
+    artists_conflict,
     bracketed_version,
     credits,
     extract_mix,
+    fold,
     is_original,
     is_remix,
     mix_matches,
@@ -47,6 +49,9 @@ LOSSLESS_EXTENSIONS = frozenset({"flac", "wav", "aiff", "aif"})
 # Lossy means MP3 or AAC-in-m4a and nothing else, because those are the only two a rekordbox row can point
 # at: a `.ogg` or an `.opus` is refused here rather than fetched and refused again at the import.
 AUDIO_EXTENSIONS = LOSSLESS_EXTENSIONS | frozenset({"m4a", "mp3"})
+
+# A folder named for these credits nobody, so it says nothing about who made the file inside it.
+NO_ARTIST = frozenset({"va", "v a", "various", "various artists"})
 
 
 class Label(Enum):
@@ -199,6 +204,12 @@ def _judged_by_name(candidate: Candidate, request: Request, *, length_agrees: bo
     if not artist_appears(request.artist, candidate.path):
         return Verdict(candidate, Label.REJECTED, "a different artist")
 
+    # The artist is searched across the whole path, so a collector's `APOLLO\` folder once vouched for
+    # `Guts - RETROSPECTIVE\05 Don't Sleep (Jamais À L'Heure).flac`. The name closest to the file decides.
+    parsed = parse_filename(candidate.path)
+    if artists_conflict(request.artist, parsed.artist) and not artist_appears(request.artist, parsed.title):
+        return Verdict(candidate, Label.REJECTED, f"credited to {parsed.artist}")
+
     if not _names_the_track(request, candidate.path):
         return Verdict(candidate, Label.REJECTED, "a different track")
 
@@ -210,7 +221,18 @@ def _judged_by_name(candidate: Candidate, request: Request, *, length_agrees: bo
     if not version_matches(candidate, request, length_agrees=length_agrees):
         return Verdict(candidate, Label.REJECTED, f"a different mix — {candidate.mix or 'unnamed'}")
 
+    folder_artist = _folder_artist(parsed.album_hint)
+    if not parsed.artist and artists_conflict(request.artist, folder_artist):
+        return Verdict(candidate, Label.NEEDS_YOU, f"filed under {folder_artist}")
     return None
+
+
+def _folder_artist(folder: str) -> str:
+    """The artist an `Artist - Album` folder names, or '' when it names none."""
+    artist, separator, _ = folder.partition(" - ")
+    if not separator or fold(artist) in NO_ARTIST:
+        return ""
+    return artist.strip()
 
 
 def classify(candidate: Candidate, request: Request) -> Verdict:

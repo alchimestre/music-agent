@@ -172,6 +172,18 @@ def artist_appears(wanted: str, path: str) -> bool:
     return any(appears_in(artist, path) for artist in credits(wanted))
 
 
+def artists_conflict(wanted: str, heard: str) -> bool:
+    """Whether two credits name nobody in common. Credits in different scripts cannot be compared, so they
+    never conflict: a transliterated name would otherwise reject the right file."""
+    if not wanted or not heard or _latin(wanted) != _latin(heard):
+        return False
+    return not (artist_appears(wanted, heard) or artist_appears(heard, wanted))
+
+
+def _latin(text: str) -> bool:
+    return any("a" <= ch <= "z" for ch in fold(text))
+
+
 def bare_title(text: str) -> str:
     """The title with its mix suffix and any trailing label code taken off.
 

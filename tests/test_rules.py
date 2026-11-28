@@ -234,6 +234,34 @@ def test_one_credited_artist_in_the_name_is_enough():
     assert verdict_for("Someone Else - Title.flac", request, duration=300) is Label.REJECTED
 
 
+APOLLO = Request(artist="Apollo", title="Jamais", ref_duration=194)
+
+
+def test_a_folder_naming_the_artist_does_not_vouch_for_a_file_credited_to_another():
+    """The pass once delivered Guts for Apollo: the collector's `APOLLO` folder satisfied the artist, and the
+    one shared word `Jamais` satisfied the title."""
+    credited = candidate("Guts - Don't sleep ( Jamais À L'Heure ) 1995.flac")
+    assert classify(credited, APOLLO).label is Label.REJECTED
+    in_folder = Candidate(user="alexkozlov", path=r"@@hcbuf\ЗАКРЫТЫЕ\APOLLO\Guts - Don't sleep "
+                          r"( Jamais À L'Heure ) 1995.flac")
+    assert classify(in_folder, APOLLO).label is Label.REJECTED
+
+
+def test_a_file_in_another_artists_album_folder_goes_to_review():
+    """The real offer: the file names no artist, and its album folder names Guts."""
+    real = Candidate(user="alexkozlov", path=r"@@hcbuf\ЗАКРЫТЫЕ\APOLLO\Guts - RETROSPECTIVE 1992 - 2012 "
+                     r"[FLAC]\05 Don't Sleep (Jamais À L'Heure) 1995.flac")
+    verdict = classify(real, APOLLO)
+    assert verdict.label is Label.NEEDS_YOU
+    assert "Guts" in verdict.reason
+
+
+def test_a_featured_or_accented_credit_is_not_another_artist():
+    request = Request(artist="Beyoncé, JAY-Z", title="Drunk in Love", ref_duration=300)
+    assert verdict_for("Beyonce feat. Jay-Z - Drunk in Love.flac", request, duration=300) is Label.READY
+    assert verdict_for("JAY-Z & Beyoncé - Drunk in Love.flac", request, duration=300) is Label.READY
+
+
 def test_a_name_written_title_first_is_the_same_track():
     assert verdict_for("Title - Artist.mp3", REQUEST, duration=300, bitrate=320) is Label.READY
     assert verdict_for("Something Else - Artist.mp3", REQUEST, duration=300, bitrate=320) is Label.REJECTED
