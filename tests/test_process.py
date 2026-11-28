@@ -90,13 +90,15 @@ class FakeRunner:
 
     def __init__(self, *, fails_conversion: bool = False, fails_normalize: bool = False,
                  unreadable: bool = False, normalizer_errors: int = 0,
-                 normalizer_failed: tuple[str, ...] = ()) -> None:
+                 normalizer_failed: tuple[str, ...] = (), rewrites: bool = False) -> None:
         self.commands: list[list[str]] = []
         self.fails_conversion = fails_conversion
         self.fails_normalize = fails_normalize
         self.unreadable = unreadable
         self.normalizer_errors = normalizer_errors
         self.normalizer_failed = normalizer_failed
+        self.rewrites = rewrites
+        self.normalized_names: list[list[str]] = []
         self.conversion_count = 0
 
     def __call__(self, argv: list[str]) -> subprocess.CompletedProcess:
@@ -107,8 +109,14 @@ class FakeRunner:
             streams = {"streams": [{"codec_name": "pcm_s16be", "sample_rate": "44100"}]}
             return subprocess.CompletedProcess(argv, 0, json.dumps(streams), "")
         if any("fake-normalize" in part for part in argv):
+            folder = Path(argv[2])
+            tracks = sorted(path for path in folder.rglob("*") if path.is_file())
+            self.normalized_names.append([path.name for path in tracks])
             if self.fails_normalize:
                 return subprocess.CompletedProcess(argv, 1, "", "ffmpeg not found")
+            if self.rewrites:
+                for track in tracks:
+                    track.write_bytes(track.read_bytes() + b"normalized")
             errors = max(self.normalizer_errors, len(self.normalizer_failed))
             said = f"Finished. 1 normalized, 0 already at target (skipped), 1 left untouched (see warnings), " \
                    f"{errors} error(s)."
@@ -441,7 +449,7 @@ def test_only_downloaded_records_are_processed(tmp_path):
 # ── loudness ─────────────────────────────────────────────────────────────────
 
 
-def test_the_normalizer_is_given_the_directory_and_the_settings(tmp_path):
+def test_the_normalizer_is_given_the_settings(tmp_path):
     config = make_config(tmp_path)
     runner = FakeRunner()
     record = state.Record(idx=1, artist="Kiasmos", title="Blurred",
@@ -452,9 +460,31 @@ def test_the_normalizer_is_given_the_directory_and_the_settings(tmp_path):
     process.run(config, job, tools=process.Tools(runner=runner), log=lambda *_: None)
 
     (argv,) = runner.normalizations()
-    assert argv[2] == str(config.lossless), "a directory, because that is where it keeps its state"
     assert argv[3:] == ["--target-lufs", "-14.0", "--true-peak", "-1.0", "--tolerance", "0.5"]
     assert job.records()[0].status == state.TAGGED
+
+
+def test_a_pass_normalizes_only_its_own_files(tmp_path):
+    """The normalizer re-measures every file in the directory it is given whose mtime moved, so handing it
+    the lane re-encodes a whole library a pass never touched."""
+    config = make_config(tmp_path)
+    config.lossless.mkdir()
+    library = aiff(config.lossless / "Nujabes - Aruarian Dance.aiff")
+    before = (library.read_bytes(), library.stat().st_mtime_ns)
+    runner = FakeRunner(rewrites=True)
+    record = state.Record(idx=1, artist="Kiasmos", title="Blurred",
+                          local_path=str(aiff(tmp_path / "staging" / "Kiasmos - Blurred.aiff")),
+                          status=state.DOWNLOADED, format="aiff")
+    job = job_with(config, [record])
+
+    summary = process.run(config, job, tools=process.Tools(runner=runner), log=lambda *_: None)
+
+    assert runner.normalized_names == [["Kiasmos - Blurred.aiff"]]
+    assert (library.read_bytes(), library.stat().st_mtime_ns) == before
+    assert b"normalized" in (config.lossless / "Kiasmos - Blurred.aiff").read_bytes(), "the result replaced it"
+    assert sorted(path.name for path in config.lossless.iterdir()) == [
+        "Kiasmos - Blurred.aiff", "Nujabes - Aruarian Dance.aiff"], "no scratch directory is left behind"
+    assert summary.normalized == [1]
 
 
 def test_the_normalizer_runs_once_for_everything_in_a_lane(tmp_path):
