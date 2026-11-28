@@ -79,8 +79,8 @@ def _run(config: config_module.Config, args: argparse.Namespace) -> int:
             return code
 
     passes.stage("sweep", "staging")
-    removed = passes.clear_partial_transfers(config)
-    print(f"{removed} interrupted transfer(s) cleared" if removed else "nothing to clear")
+    removed = passes.clear_staging(config, job)
+    print(f"{removed} file(s) this run left in staging removed" if removed else "nothing to clear")
 
     # The code is dropped on purpose: work left for a person is not a failed run, and the pass ends normally
     # either way. Only `music-agent tidy` on its own turns it into an exit status.

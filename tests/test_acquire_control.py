@@ -46,7 +46,7 @@ def test_pause_event_holds_new_search_until_cleared(tmp_path):
     assert summary.nothing_usable == [1]
 
 
-def test_stop_during_download_preserves_transfer_and_candidate_provenance(tmp_path):
+def test_stop_during_download_cancels_the_transfer_and_keeps_its_provenance(tmp_path):
     landed = tmp_path / "staging" / "Kiasmos - Blurred.flac"
     config, job, daemon, _calls = setup(
         tmp_path, results=[{"username": "peer", "filename": "Music\\Kiasmos - Blurred.flac",
@@ -74,7 +74,8 @@ def test_stop_during_download_preserves_transfer_and_candidate_provenance(tmp_pa
     assert record.tried
     assert not landed.exists()
     assert ("peer", "Music\\Kiasmos - Blurred.flac") in daemon.downloads_by_key
-    assert not any(name == "download.cancel" for name, _params in daemon.calls)
+    assert ("download.cancel", {"username": "peer", "filename": "Music\\Kiasmos - Blurred.flac"}) \
+        in daemon.calls, "a stopped pass must not leave the daemon resuming its transfer"
     assert rows[0]["idx"] == 1
     assert rows[0]["peer"] == "peer"
     assert rows[0]["local_path"] == str(landed)
@@ -83,3 +84,32 @@ def test_stop_during_download_preserves_transfer_and_candidate_provenance(tmp_pa
     started = [event for event in job.events() if event["event"] == "transfer_started"]
     assert started[-1]["idx"] == 1
     assert started[-1]["local_path"] == str(landed)
+
+
+def test_a_transfer_an_interrupted_pass_left_behind_is_claimed_not_searched_again(tmp_path):
+    landed = tmp_path / "staging" / "Kiasmos - Blurred.flac"
+    config, job, daemon, _calls = setup(tmp_path, results=[], download=f"finished::0:{landed}")
+    daemon.directory = str(landed.parent)
+    job.append_event(state.TRANSFER_STARTED_EVENT, idx=1, peer="peer",
+                     remote_file="Music\\Kiasmos - Blurred.flac", local_path=str(landed))
+    daemon.download("peer", "Music\\Kiasmos - Blurred.flac")
+    landed.write_bytes(b"audio")
+
+    acquire.run(config, job, daemon, Reference(), log=lambda _line: None, sleep=lambda _seconds: None)
+    record = job.records()[0]
+
+    assert record.status == state.DOWNLOADED
+    assert record.local_path == str(landed)
+    assert not any(name == "search" for name, _params in daemon.calls)
+
+
+def test_a_pass_cancels_a_transfer_of_its_job_that_nothing_asked_for_again(tmp_path):
+    config, job, daemon, _calls = setup(tmp_path, results=[], download="downloading:transferring:10:")
+    job.write_records([state.Record(idx=1, artist="Kiasmos", title="Blurred", decision=state.SKIPPED)])
+    job.append_event(state.TRANSFER_STARTED_EVENT, idx=1, peer="peer",
+                     remote_file="Music\\Kiasmos - Blurred.flac", local_path="")
+    daemon.download("peer", "Music\\Kiasmos - Blurred.flac")
+
+    acquire.run(config, job, daemon, Reference(), log=lambda _line: None, sleep=lambda _seconds: None)
+
+    assert daemon.downloads_by_key[("peer", "Music\\Kiasmos - Blurred.flac")]["status"]["state"] == "cancelled"

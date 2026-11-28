@@ -104,7 +104,7 @@ class Application:
             source = next((event.get('source', '') for event in events
                            if event.get('event') == 'submission'), '')
             peers = {event['idx']: event.get('peer', '') for event in events
-                     if event.get('event') == 'transfer_started' and event.get('idx') is not None}
+                     if event.get('event') == state.TRANSFER_STARTED_EVENT and event.get('idx') is not None}
             work_ids = store.work_ids(self.config.state_root, job.id)
             records = job.records()
             waiting = state.queue(job, records=records, events=events)
@@ -133,6 +133,8 @@ class Application:
                 self._acquire(job, shelf, emit)
             if not self.stop_event.is_set():
                 self._process(job, shelf, emit)
+            passes.clear_staging(self.config, job,
+                                 log=lambda message: emit(Progress('sweep', message, job.id)))
             return self._result(job)
 
     def _acquire(self, job: state.Job, shelf, emit) -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from music_agent import config as config_module
-from music_agent import state, sweep
+from music_agent import passes, state, sweep
 
 
 def make_config(tmp_path: Path) -> config_module.Config:
@@ -72,3 +72,39 @@ def test_an_empty_staging_has_nothing_to_report(tmp_path):
 
     assert sweep.find(config).all == ()
     assert "unaccounted" in sweep.find(config).report()
+
+
+def test_a_run_clears_what_its_own_transfers_left_and_reports_the_rest(tmp_path):
+    config = make_config(tmp_path)
+    placed = tmp_path / "lane" / "Kiasmos - Blurred.aiff"
+    placed.parent.mkdir()
+    placed.write_bytes(b"audio")
+    superseded = config.staging / "Kiasmos - Blurred.flac"
+    partial = config.staging / "Kiasmos - Swept.flac.part"
+    running = config.staging / "Kiasmos - Running.flac.part"
+    unplaced = config.staging / "Kiasmos - Held.flac"
+    orphan = config.staging / "Andi Otto - Six.aif"
+    for path in (superseded, partial, running, unplaced, orphan):
+        path.write_bytes(b"audio")
+    job = state.create(config, "test")
+    job.write_records([
+        state.Record(idx=1, artist="Kiasmos", title="Blurred", local_path=str(placed), status=state.TAGGED),
+        state.Record(idx=2, artist="Kiasmos", title="Swept", status=state.RETRY_LATER),
+        state.Record(idx=3, artist="Kiasmos", title="Held", status=state.RETRY_LATER),
+    ])
+    for idx, landed in ((1, superseded), (2, config.staging / "Kiasmos - Swept.flac"), (3, unplaced),
+                        (3, config.staging / "Kiasmos - Running.flac")):
+        job.append_event(state.TRANSFER_STARTED_EVENT, idx=idx, peer="peer", remote_file=landed.name,
+                         local_path=str(landed))
+    job.append_event(state.TRANSFER_CANCELLED_EVENT, peer="peer", remote_file="Kiasmos - Swept.flac")
+    lines: list[str] = []
+
+    removed = passes.clear_staging(config, job, log=lines.append)
+
+    assert removed == 2
+    assert not superseded.exists(), "a copy superseded by a placed track is this run's to remove"
+    assert not partial.exists(), "a partial of a transfer the daemon confirmed cancelled is dead"
+    assert running.is_file(), "a partial whose cancel was never confirmed may still be written to"
+    assert unplaced.is_file(), "a track not placed yet keeps its download"
+    assert orphan.is_file(), "a file no transfer of this run accounts for is reported, not removed"
+    assert any(str(orphan) in line for line in lines)

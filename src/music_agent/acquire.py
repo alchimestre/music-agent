@@ -85,7 +85,7 @@ class Move(Enum):
     ROTATE = "rotate"       # give up on this candidate; another may be better
     DONE = "done"
     FAILED = "failed"
-    INTERRUPTED = "interrupted"   # the caller stopped the pass; the transfer stays resumable
+    INTERRUPTED = "interrupted"   # the caller stopped the pass; its end claims or cancels the transfer
 
 
 @dataclass(frozen=True)
@@ -440,14 +440,13 @@ def await_transfer(
     clock,
     stop_event=None,
     on_progress=None,
-    on_start=None,
     idx: int | None = None,
 ) -> tuple[Move, str, Transfer]:
     """Take one candidate as far as it goes. Returns how it ended, where the file is, and what the daemon
     last said about it — the last of those is what the peer's own failure is read from.
 
-    A caller that stops the pass is not an error: the transfer is left where the daemon holds it, so the
-    next pass asks the same peer to resume from the bytes already on disk.
+    A caller that stops the pass is not an error: the transfer is left to `settle_transfers` at the end of the
+    pass, which claims it if it landed and cancels it otherwise.
     """
     payload = daemon.download(
         candidate.user,
@@ -465,8 +464,6 @@ def await_transfer(
     log(f"      asking {candidate.user} for {candidate.name}")
     key = (candidate.user, candidate.path)
     row = _progress_row(idx, candidate, report)
-    if on_start is not None:
-        on_start(row)
     if on_progress is not None:
         on_progress(row)
     if stop_event is not None and stop_event.is_set():
@@ -520,12 +517,65 @@ def _progress_row(idx: int | None, candidate: Candidate, report: Transfer) -> di
     }
 
 
-def give_up(daemon: Daemon, candidate: Candidate, log) -> None:
-    """Stop the transfer, because the next candidate cannot start while the slots are full."""
+def give_up(job: state.Job, daemon: Daemon, candidate: Candidate, log) -> None:
+    """Stop the transfer: a slot it holds blocks the next candidate, and the daemon resumes every transfer
+    still in its list on its next start, landing it in staging with no pass waiting for it. Only a cancel
+    the daemon confirmed is written down, because that is what lets the run remove its `.part`."""
     try:
         daemon.cancel(candidate.user, candidate.path)
     except Exception as error:                  # a courtesy, never a reason to fail the track
         log(f"      could not cancel {candidate.user}: {error}")
+        return
+    job.append_event(state.TRANSFER_CANCELLED_EVENT, peer=candidate.user, remote_file=candidate.path)
+
+
+def settle_transfers(job: state.Job, daemon: Daemon, *, log, cancel: bool) -> None:
+    """Account for every transfer this job started that the daemon still lists.
+
+    One that landed goes to its track while the track still waits for a file; with `cancel`, every one not
+    landed is stopped. The daemon resumes each transfer nobody cancelled on its next start, so one a pass
+    walked away from otherwise lands in staging days later with no record pointing at it.
+    """
+    started = [event for event in job.events() if event.get("event") == state.TRANSFER_STARTED_EVENT]
+    if not started:
+        return
+    try:
+        held = daemon.downloads()
+    except DaemonError as error:
+        log(f"could not list the daemon's transfers: {error}")
+        return
+    records = {record.idx: record for record in job.records()}
+    claimed: list[state.Record] = []
+    for event in started:
+        key = (str(event.get("peer")), str(event.get("remote_file")))
+        download = held.pop(key, None)
+        if download is None:
+            continue
+        report = transfer_of(download)
+        if report.status != "completed":
+            if cancel and report.status != "cancelled":
+                give_up(job, daemon, Candidate(user=key[0], path=key[1]), log)
+            continue
+        record = records.get(event.get("idx"))
+        if _landed_for(job, record, key, report.local_path, log=log):
+            claimed.append(record)
+    if claimed:
+        job.write_records(claimed)
+
+
+def _landed_for(job: state.Job, record: state.Record | None, key: tuple[str, str], local_path: str,
+                *, log) -> bool:
+    """Record a landed file on the track that asked for it, when that track still has no file."""
+    if record is None or not local_path or not Path(local_path).is_file():
+        return False
+    has_file = bool(record.local_path) and Path(record.local_path).is_file()
+    if record.status not in state.LIVE or record.decided() or has_file:
+        return False
+    offered = next((offer for offer in record.candidates if (offer.user, offer.path) == key),
+                   Candidate(user=key[0], path=key[1]))
+    record_taken(job, record, offered, local_path)
+    log(f"[{record.idx}] {record.label}: claimed {local_path} from {key[0]}")
+    return True
 
 
 def record_taken(
@@ -655,6 +705,7 @@ class Pass:
         self.clock = clock
         self.retry = retry
         self.lanes = (config.lossless, config.lossy)
+        self.staging = config.staging
         self.watch = Watch(daemon=daemon)
         # A daemon that lost its session before this pass started is not worth one search: every answer
         # would be an ordinary success with nothing in it, which is what a tracklist of rare tracks is.
@@ -765,17 +816,16 @@ class Pass:
                 continue
             record.tried.append(identifier(candidate))
 
-            def started(row: dict) -> None:
-                job.append_event("transfer_started", idx=record.idx, peer=candidate.user,
-                                 remote_file=candidate.path, local_path=row["local_path"])
-
+            # Written before the request: a pass killed while waiting on the daemon's answer still owns it.
+            job.append_event(state.TRANSFER_STARTED_EVENT, idx=record.idx, peer=candidate.user,
+                             remote_file=candidate.path, local_path=str(self.staging / candidate.name))
             decision, local_path, report = await_transfer(
                 daemon, candidate, log=log, sleep=sleep, clock=clock,
-                stop_event=self.stop_event, on_progress=self.progress, on_start=started,
-                idx=record.idx)
+                stop_event=self.stop_event, on_progress=self.progress, idx=record.idx)
             if decision is Move.INTERRUPTED:
                 job.append_event("interrupted", idx=record.idx)
-                log(f"[{record.idx}] {record.label}: stopped — {candidate.user} keeps the transfer")
+                log(f"[{record.idx}] {record.label}: stopped — the end of the pass settles {candidate.user}'s "
+                    "transfer")
                 return Outcome.INTERRUPTED
 
             if decision is Move.DONE:
@@ -791,8 +841,8 @@ class Pass:
             why = offence(decision, report)
             if why is not None:
                 record.refused.append(identifier(candidate))
+            give_up(job, daemon, candidate, log)
             if decision is Move.ROTATE:
-                give_up(daemon, candidate, log)
                 log(f"      {candidate.user} went nowhere; rotating ({len(record.tried)} tried)")
             else:
                 log(f"      {candidate.user} failed")
@@ -879,6 +929,7 @@ def run(
     # unasked, and a pass that starts at the top of the file spends every attempt on the same head: on
     # 2026-10-16 five passes over 315 tracks, between 20:54 and 22:28, searched the first 91 records over and
     # over and never reached the other 224.
+    settle_transfers(job, daemon, log=log, cancel=False)
     asked = job.searched()
     records = job.records()
     # Only the order the pass works through is sorted; the records are written back as they were read, so the
@@ -940,6 +991,8 @@ def run(
             # The pass is over either way, and a bar left drawn under the traceback outlives it.
             bar.close()
             raise
+        finally:
+            settle_transfers(job, daemon, log=say, cancel=True)
 
     if unsearched:
         unsearched.sort()

@@ -52,6 +52,10 @@ SEARCHED_EVENT = "searched"
 
 FINISHED_EVENT = "finished"
 
+# Written before each download request, naming the peer's file: what a pass started is read from here.
+TRANSFER_STARTED_EVENT = "transfer_started"
+TRANSFER_CANCELLED_EVENT = "transfer_cancelled"
+
 # A track that was identified, offered names, and matched none of them. Counted from the event
 # logs rather than a new store, because "enough tracks" means across runs and not across one tracklist.
 UNGENERED_EVENT = "ungenred"

@@ -100,8 +100,8 @@ def _stages(config: Config, job: state.Job, monitor: _Monitor) -> tuple[str, str
                             if not outcome.success)
     if not stop_reason and not importing.delivery_records(job):
         stop_reason = 'no_acquisitions'
-    monitor.update('sweep', 'Clearing interrupted partial transfers.')
-    passes.clear_partial_transfers(config, log=monitor.log)
+    monitor.update('sweep', 'Clearing what this job left in staging.')
+    passes.clear_staging(config, job, log=monitor.log)
     return stop_reason, blocker
 
 
