@@ -370,25 +370,38 @@ def normalizer_command(config: Config, folder: Path, report: Path) -> list[str]:
 
 
 def normalize(config: Config, folder: Path, *, files: set[Path], run: Runner, log) -> dict[Path, str]:
-    """Let the canonical normalizer look at the whole directory, and say which of `files` it failed and why.
+    """Normalize `files`, all in `folder`, and say which of them the normalizer failed and why.
 
-    A directory, not a file, because that is where it keeps its own state: re-measuring a whole lane to
-    loudness a handful of files would be the wrong trade. A file it could not normalise is that record's
-    failure and not the folder's — and it exits 0 either way, so a batch that trusted the exit code claimed
-    every one of its tracks was at target when only the tool's own lines say so.
+    The normalizer only takes a directory and re-measures every file there whose mtime moved — which every
+    tag write does — so it is given a scratch directory in the lane holding copies of `files` alone, and each
+    result replaces its original in one rename. A file it could not normalise is that record's failure and
+    not the batch's — and it exits 0 either way, so only the tool's own lines say which files reached target.
     """
-    with tempfile.TemporaryDirectory() as scratch:
+    with tempfile.TemporaryDirectory(prefix="music-agent-normalize-", dir=folder) as scratch:
+        batch = Path(scratch) / "batch"
         report = Path(scratch) / "normalizer.txt"
-        result = run(normalizer_command(config, folder, report))
+        try:
+            batch.mkdir()
+            for path in files:
+                shutil.copy2(path, batch / path.name)
+        except OSError as error:
+            raise ProcessError(f"cannot stage files for the normalizer in {folder}: {error}") from error
+        result = run(normalizer_command(config, batch, report))
         said = report.read_text(encoding="utf-8", errors="replace") if report.is_file() else result.stdout
-    if result.returncode != 0:
-        raise ProcessError(f"normalizing {folder} failed: {_failure_detail(result, said)}")
-    failed, reported, complaint = _normalizer_failures(said, folder)
-    mine = {path: why for path, why in failed.items() if path in files}
-    if reported > len(mine):
-        # It counted failures it never pinned on a file this pass placed, so no track here can claim a pass.
-        raise ProcessError(f"normalizing {folder} failed {reported} file(s): {complaint}")
-    log(f"      normalized {folder}")
+        if result.returncode != 0:
+            raise ProcessError(f"normalizing {folder} failed: {_failure_detail(result, said)}")
+        failed, reported, complaint = _normalizer_failures(said, batch)
+        mine = {path: failed[(batch / path.name).resolve()] for path in files
+                if (batch / path.name).resolve() in failed}
+        if reported > len(mine):
+            # It counted failures it never pinned on a file this pass placed, so no track here can claim a pass.
+            raise ProcessError(f"normalizing {folder} failed {reported} file(s): {complaint}")
+        try:
+            for path in files - mine.keys():
+                os.replace(batch / path.name, path)
+        except OSError as error:
+            raise ProcessError(f"cannot put normalized files back in {folder}: {error}") from error
+    log(f"      normalized {len(files)} file(s) in {folder}")
     return mine
 
 
