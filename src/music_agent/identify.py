@@ -116,6 +116,8 @@ class Identified:
     # False when no service could be reached at all, which `source` cannot say: the filename is also what is
     # left after a search that answered with nothing.
     asked: bool = True
+    # The file's own length as fpcalc measured it; None when it could not be listened to.
+    seconds: int | None = None
 
 
 class Hearing(Protocol):
@@ -225,15 +227,15 @@ def _identify(path: Path, request: Request, *, hearing: Hearing, matches: Matche
         found = best(matches.match(fingerprint, seconds), seconds)
         if found is not None:
             log(f"      the fingerprint answers: {found.title!r}")
-            return _in_full(found, brainz, discogs=discogs, source="fingerprint")
+            return replace(_in_full(found, brainz, discogs=discogs, source="fingerprint"), seconds=seconds)
 
     found = best(brainz.search(request), seconds)
     if found is not None:
         log(f"      a text search answers: {found.title!r}")
-        return _in_full(found, brainz, discogs=discogs, source="search")
+        return replace(_in_full(found, brainz, discogs=discogs, source="search"), seconds=seconds)
 
     log("      nothing in MusicBrainz — the filename has to do")
-    return from_filename(request)
+    return replace(from_filename(request), seconds=seconds)
 
 
 def _in_full(candidate: Candidate, brainz: Brainz, *, discogs: Discogs | None = None,

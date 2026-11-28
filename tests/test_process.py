@@ -652,6 +652,46 @@ def test_a_track_is_identified_genred_and_tagged_on_its_way_through(tmp_path):
     assert written.release_id == "rel-1"
 
 
+def test_a_download_the_fingerprint_credits_to_another_artist_is_never_delivered(tmp_path):
+    """Asked for Apollo - Jamais, the peer sent Guts - Don't sleep ( Jamais À L'Heure ) 1995: the pass renamed
+    it after the request and delivered it. The fingerprint knew."""
+    config = make_config(tmp_path)
+    source = aiff(tmp_path / "staging" / "05 Don't Sleep (Jamais À L'Heure) 1995.aiff")
+    record = state.Record(idx=68, artist="Apollo", title="Jamais", duration_s=194, local_path=str(source),
+                          status=state.DOWNLOADED, format="aiff")
+    job = job_with(config, [record])
+    hearing, matches, brainz, discogs = identification(
+        artist="Guts", title="Don't sleep ( Jamais À L'Heure ) 1995", seconds=191)
+    tools = process.Tools(runner=FakeRunner(), hearing=hearing, matches=matches, brainz=brainz,
+                          discogs=discogs, vocabulary=["Hip Hop"], mappings={})
+
+    summary = process.run(config, job, tools=tools, log=lambda *_: None)
+
+    saved = job.records()[0]
+    assert summary.failed == [68] and summary.placed == []
+    assert saved.status == state.RETRY_LATER and saved.local_path == ""
+    assert "Guts" in saved.notes
+    assert not (config.lossless / "Apollo - Jamais.aiff").exists()
+    assert not source.exists(), "the wrong file is not kept in staging"
+
+
+def test_a_download_far_from_the_requested_length_is_never_delivered(tmp_path):
+    config = make_config(tmp_path)
+    record = state.Record(idx=1, artist="Kiasmos", title="Blurred", duration_s=449,
+                          local_path=str(aiff(tmp_path / "staging" / "Blurred.aiff")),
+                          status=state.DOWNLOADED, format="aiff")
+    job = job_with(config, [record])
+    hearing, matches, brainz, discogs = identification(seconds=449 + 30)
+    tools = process.Tools(runner=FakeRunner(), hearing=hearing, matches=matches, brainz=brainz,
+                          discogs=discogs, vocabulary=["Techno"], mappings={})
+
+    summary = process.run(config, job, tools=tools, log=lambda *_: None)
+
+    assert summary.failed == [1]
+    assert job.records()[0].status == state.RETRY_LATER
+    assert not (config.lossless / "Kiasmos - Blurred.aiff").exists()
+
+
 def test_a_genre_nothing_maps_is_left_for_the_skill_and_said_so(tmp_path):
     config = make_config(tmp_path)
     record = state.Record(idx=1, artist="Kiasmos", title="Blurred",

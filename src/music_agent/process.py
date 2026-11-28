@@ -24,7 +24,7 @@ from mutagen import MutagenError
 from . import genre, identify, state, tag
 from .config import Config
 from .lanes import Lanes, filename_for
-from .parsing import fold
+from .parsing import artists_conflict, fold
 from .rules import LOSSLESS_EXTENSIONS
 
 
@@ -34,6 +34,15 @@ class ProcessError(RuntimeError):
 
 class Unreadable(ProcessError):
     """The file is not audio this machine can decode — a download the peer delivered damaged."""
+
+
+class WrongTrack(ProcessError):
+    """The download is not the track asked for: its fingerprint or its length says so."""
+
+
+# How far a measured length may sit from the requested one. Wider than `rules.DURATION_WINDOW`, because both
+# sides are rounded here: fpcalc's length and the store's.
+MEASURED_WINDOW = 2
 
 
 # Identification is a fingerprint, an AcoustID lookup and a MusicBrainz lookup per file: network waits, not
@@ -580,6 +589,7 @@ def run(config: Config, job: state.Job, *, tools: Tools | None = None, log=print
             continue
         target, needs_conversion = ready[record.idx]
         try:
+            verify(record, found.get(record.idx))
             landed = _place(record, target, needs_conversion, config, run=tools.runner, log=log)
         except ProcessError as error:
             _placement_failed(job, records, record, error, summary, log)
@@ -627,7 +637,7 @@ def _placement_failed(job, records, record, error: ProcessError, summary, log) -
                          removed="" if same_path else str(source))
         log(f"[{record.idx}] {record.label}: {record.notes}")
         return
-    removed = record.local_path if isinstance(error, Unreadable) else ""
+    removed = record.local_path if isinstance(error, Unreadable | WrongTrack) else ""
     if removed:
         record.local_path = ""
     record.status = state.RETRY_LATER
@@ -639,6 +649,18 @@ def _placement_failed(job, records, record, error: ProcessError, summary, log) -
     details = {"removed": removed} if removed else {}
     job.append_event("placement_failed", idx=record.idx, error=str(error), **details)
     log(f"[{record.idx}] {record.label}: {error}")
+
+
+def verify(record: state.Record, found: identify.Identified | tag.Tags | None) -> None:
+    """Refuse a download that is audibly another track, before it is renamed after the request. A file a
+    person accepted in review was heard as theirs to choose, so it is not second-guessed."""
+    if record.decision == state.ACCEPTED or not isinstance(found, identify.Identified):
+        return
+    if found.source == "fingerprint" and artists_conflict(record.artist, found.artist):
+        raise WrongTrack(f"the fingerprint says {found.artist} - {found.title}, not {record.label}")
+    wanted = record.duration_s
+    if found.seconds is not None and wanted is not None and abs(found.seconds - wanted) > MEASURED_WINDOW:
+        raise WrongTrack(f"it runs {found.seconds - wanted:+d} s against the requested {wanted} s")
 
 
 def _identify_tracks(records, tools, stopped, log) -> dict[int, identify.Identified | tag.Tags]:
