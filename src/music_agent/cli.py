@@ -442,7 +442,7 @@ def _retag(config: config_module.Config, args: argparse.Namespace) -> int:
         return 1
 
     passes.stage("retag", f"run {job.id} · the genre, re-derived from the files")
-    summary = process.retag(job, tools=tools)
+    summary = process.retag(config, job, tools=tools)
     _report(summary, job, len(summary.failed))
     return 0
 

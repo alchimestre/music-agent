@@ -90,7 +90,7 @@ class FakeRunner:
 
     def __init__(self, *, fails_conversion: bool = False, fails_normalize: bool = False,
                  unreadable: bool = False, normalizer_errors: int = 0,
-                 normalizer_failed: tuple[str, ...] = (), rewrites: bool = False) -> None:
+                 normalizer_failed: tuple[str, ...] = (), rewrites: bool = False, note: str = "") -> None:
         self.commands: list[list[str]] = []
         self.fails_conversion = fails_conversion
         self.fails_normalize = fails_normalize
@@ -98,6 +98,7 @@ class FakeRunner:
         self.normalizer_errors = normalizer_errors
         self.normalizer_failed = normalizer_failed
         self.rewrites = rewrites
+        self.note = note
         self.normalized_names: list[list[str]] = []
         self.conversion_count = 0
 
@@ -117,6 +118,10 @@ class FakeRunner:
             if self.rewrites:
                 for track in tracks:
                     track.write_bytes(track.read_bytes() + b"normalized")
+            if self.note:
+                recorded = {track.name: {"mtime": track.stat().st_mtime_ns, "size": track.stat().st_size,
+                                         "note": self.note} for track in tracks}
+                (folder / process.NORMALIZER_STATE).write_text(json.dumps(recorded), encoding="utf-8")
             errors = max(self.normalizer_errors, len(self.normalizer_failed))
             said = f"Finished. 1 normalized, 0 already at target (skipped), 1 left untouched (see warnings), " \
                    f"{errors} error(s)."
@@ -483,8 +488,47 @@ def test_a_pass_normalizes_only_its_own_files(tmp_path):
     assert (library.read_bytes(), library.stat().st_mtime_ns) == before
     assert b"normalized" in (config.lossless / "Kiasmos - Blurred.aiff").read_bytes(), "the result replaced it"
     assert sorted(path.name for path in config.lossless.iterdir()) == [
-        "Kiasmos - Blurred.aiff", "Nujabes - Aruarian Dance.aiff"], "no scratch directory is left behind"
+        ".normalized_state.json", "Kiasmos - Blurred.aiff", "Nujabes - Aruarian Dance.aiff"], \
+        "no scratch directory is left behind"
     assert summary.normalized == [1]
+
+
+def test_a_manual_normalizer_run_over_the_lane_skips_what_a_pass_delivered(tmp_path):
+    """A pass normalizes copies and then tags the originals; the normalizer's own run over the lane must
+    still see those files as done, or it re-measures the whole library."""
+    config = make_config(tmp_path)
+    record = state.Record(idx=1, artist="Kiasmos", title="Blurred",
+                          local_path=str(aiff(tmp_path / "staging" / "Kiasmos - Blurred.aiff")),
+                          status=state.DOWNLOADED, format="aiff")
+    job = job_with(config, [record])
+    process.run(config, job, tools=process.Tools(runner=FakeRunner(note="skipped: true peak")),
+                log=lambda *_: None)
+    assert job.records()[0].status == state.TAGGED
+
+    real = replace(config, normalize_tool=config_module.DEFAULTS.normalize_tool)
+    manual = subprocess.run(process.normalizer_command(real, config.lossless, tmp_path / "report.txt"),
+                            capture_output=True, text=True, check=True)
+
+    assert "Library already normalized." in manual.stdout
+    lane_state = json.loads((config.lossless / process.NORMALIZER_STATE).read_text(encoding="utf-8"))
+    assert lane_state["Kiasmos - Blurred.aiff"]["note"] == "skipped: true peak", "the normalizer's verdict is kept"
+
+
+def test_a_lane_state_that_cannot_be_read_is_left_for_the_normalizer(tmp_path):
+    config = make_config(tmp_path)
+    config.lossless.mkdir()
+    lane_state = config.lossless / process.NORMALIZER_STATE
+    lane_state.write_text("{not json", encoding="utf-8")
+    record = state.Record(idx=1, artist="Kiasmos", title="Blurred",
+                          local_path=str(aiff(tmp_path / "staging" / "Kiasmos - Blurred.aiff")),
+                          status=state.DOWNLOADED, format="aiff")
+    job = job_with(config, [record])
+
+    process.run(config, job, tools=process.Tools(runner=FakeRunner(note="skipped: true peak")),
+                log=lambda *_: None)
+
+    assert job.records()[0].status == state.TAGGED
+    assert lane_state.read_text(encoding="utf-8") == "{not json"
 
 
 def test_the_normalizer_runs_once_for_everything_in_a_lane(tmp_path):
@@ -912,7 +956,7 @@ def test_a_re_tag_replaces_the_genre_the_file_already_carries(tmp_path):
     tools = process.Tools(hearing=hearing, matches=matches, brainz=brainz, discogs=discogs,
                           vocabulary=["Jazz & Soul"], mappings={"jazz": "Jazz & Soul"})
 
-    summary = process.retag(job, tools=tools, log=lambda *_: None)
+    summary = process.retag(config, job, tools=tools, log=lambda *_: None)
 
     assert tag.read(path).genre == "Jazz & Soul", "written over the name the old table left"
     assert job.records()[0].genre == "Jazz & Soul", "the record follows the file, as it does in a run"
@@ -932,7 +976,7 @@ def test_a_re_tag_that_resolves_to_nothing_takes_the_old_name_off(tmp_path):
     tools = process.Tools(hearing=hearing, matches=matches, brainz=brainz, discogs=discogs,
                           vocabulary=["Jazz & Soul"], mappings={"jazz": "Jazz & Soul"})
 
-    summary = process.retag(job, tools=tools, log=lambda *_: None)
+    summary = process.retag(config, job, tools=tools, log=lambda *_: None)
 
     assert tag.read(path).genre == ""
     assert summary.cleared == [1]
@@ -955,7 +999,7 @@ def test_a_re_tag_that_could_not_ask_leaves_the_name_alone(tmp_path):
                           vocabulary=["Techno"], mappings={"techno": "Techno"})
     said: list[str] = []
 
-    summary = process.retag(job, tools=tools, log=said.append)
+    summary = process.retag(config, job, tools=tools, log=said.append)
 
     assert tag.read(path).genre == "Techno", "the name it carries stays"
     assert summary.unasked == [1]
@@ -977,7 +1021,7 @@ def test_a_re_tag_with_no_taxonomy_leaves_the_genre_on_the_file(tmp_path):
                           vocabulary=["Techno"])
     said: list[str] = []
 
-    summary = process.retag(job, tools=tools, log=said.append)
+    summary = process.retag(config, job, tools=tools, log=said.append)
 
     assert tag.read(path).genre == "Techno", "nothing was consulted, so nothing is the verdict"
     assert job.records()[0].genre == "Techno"

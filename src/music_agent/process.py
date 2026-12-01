@@ -410,6 +410,9 @@ def normalize(config: Config, folder: Path, *, files: set[Path], run: Runner, lo
                 os.replace(batch / path.name, path)
         except OSError as error:
             raise ProcessError(f"cannot put normalized files back in {folder}: {error}") from error
+        produced = _read_normalizer_state(batch / NORMALIZER_STATE) or {}
+        _merge_normalizer_state(folder, {path.name: produced[path.name] for path in files - mine.keys()
+                                         if path.name in produced}, log=log, fresh=True)
     log(f"      normalized {len(files)} file(s) in {folder}")
     return mine
 
@@ -434,7 +437,7 @@ class Retagged:
         return " · ".join(parts)
 
 
-def retag(job: state.Job, *, tools: Tools | None = None, log=print) -> Retagged:
+def retag(config: Config, job: state.Job, *, tools: Tools | None = None, log=print) -> Retagged:
     """Re-derive the genre on tracks already placed, and write it even though one is there.
 
     Processing preserves canonical families; retag deliberately resolves them again. When nothing
@@ -443,6 +446,7 @@ def retag(job: state.Job, *, tools: Tools | None = None, log=print) -> Retagged:
     tools = tools or Tools()
     summary = Retagged()
     records = job.records()
+    written: list[Path] = []
     for record in records:
         if record.status not in {state.NORMALIZED, state.TAGGED, state.IMPORTED}:
             continue
@@ -482,11 +486,13 @@ def retag(job: state.Job, *, tools: Tools | None = None, log=print) -> Retagged:
             job.write_records(records)
             continue
 
+        written.append(path)
         record.genre = tag.read(path).genre    # the record follows the file, as it does in a run
         record.notes = ""
         (summary.retagged if record.genre else summary.cleared).append(record.idx)
         job.append_event("retagged", idx=record.idx, path=str(path), genre=record.genre)
         job.write_records(records)             # a crash costs the current track and nothing else
+    remember_normalized(config, written, log=log)
     return summary
 
 
@@ -604,6 +610,8 @@ def run(config: Config, job: state.Job, *, tools: Tools | None = None, log=print
     job.write_records(records)
     _tag_tracks(job, placed, found, summary, tools, stopped, log)
     job.write_records(records)
+    remember_normalized(config, [Path(record.local_path) for record in placed if record.status == state.TAGGED],
+                        log=log)
     job.write_status(config)
     return summary
 
@@ -753,6 +761,64 @@ def _tag_one(job: state.Job, record: state.Record, found: identify.Identified | 
     tag.write(path, tags_for(found, genre_name=choice.genre), replace_genre=choice.asked, log=log)
     if not choice.asked:
         record.genre = existing
+
+
+# The normalizer's own cache, one per directory it is run over. Its fingerprint is mtime, size and the three
+# settings under these names; a key that differs from `loudness_normalizer.needs_processing` re-measures.
+NORMALIZER_STATE = ".normalized_state.json"
+
+
+def remember_normalized(config: Config, paths: Sequence[Path], *, log) -> None:
+    """Refresh each file's fingerprint in its lane's normalizer state after the pass's last write to it.
+
+    `normalize` carries over what the normalizer recorded, an off-target note included, but the tags
+    written afterwards move every mtime; without this a manual run over a lane re-measures every file.
+    """
+    settings = {"target_lufs": config.target_lufs, "true_peak": config.true_peak_db,
+                "tolerance": config.tolerance_lu}
+    for lane in (config.lossless.resolve(), config.lossy.resolve()):
+        in_lane = [path.resolve() for path in paths if path.resolve().is_relative_to(lane)]
+        if not in_lane:
+            continue
+        try:
+            stats = {path.relative_to(lane).as_posix(): path.stat() for path in in_lane}
+        except OSError as error:
+            log(f"cannot update the normalizer state in {lane}: {error}")
+            continue
+        _merge_normalizer_state(lane, {key: {"mtime": stat.st_mtime_ns, "size": stat.st_size, **settings}
+                                       for key, stat in stats.items()}, log=log)
+
+
+def _read_normalizer_state(path: Path) -> dict | None:
+    """The state the normalizer keeps, empty when there is none, None when it cannot be read as one."""
+    if not path.is_file():
+        return {}
+    try:
+        recorded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return recorded if isinstance(recorded, dict) else None
+
+
+def _merge_normalizer_state(folder: Path, entries: Mapping[str, Mapping], *, log, fresh: bool = False) -> None:
+    """Update `entries` in `folder`'s normalizer state; `fresh` replaces each entry whole, which drops a note
+    an earlier file of that name left, and otherwise every field not in `entries` is kept."""
+    if not entries:
+        return
+    state_path = folder / NORMALIZER_STATE
+    recorded = _read_normalizer_state(state_path)
+    if recorded is None:
+        # Writing only this pass's files would evict every other track; the normalizer's own run rebuilds it.
+        log(f"the normalizer state in {folder} cannot be read; left for the normalizer to rebuild")
+        return
+    for key, entry in entries.items():
+        recorded[key] = dict(entry) if fresh else {**recorded.get(key, {}), **entry}
+    partial = state_path.with_suffix(".tmp")
+    try:
+        partial.write_text(json.dumps(recorded, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        partial.replace(state_path)
+    except OSError as error:
+        log(f"cannot update the normalizer state in {folder}: {error}")
 
 
 def _resume_records(config: Config, records: list[state.Record]) -> None:
