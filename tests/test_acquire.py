@@ -829,6 +829,26 @@ def test_a_track_the_library_already_holds_is_not_even_searched(tmp_path):
     assert not job.finished(), "the import finishes a run, not this stage"
 
 
+def test_the_collection_settles_held_requests_before_the_daemon_is_asked(tmp_path):
+    """Every held request is settled before the pass starts, so the queue it schedules holds only what the
+    collection lacks — and a lossy copy still reaches the pass as an upgrade."""
+    _config, job, _daemon, calls = setup(tmp_path, results=GOOD, tracks=2)
+    first, second = job.records()
+    shelf = library.Library([
+        lanes.Held(first.artist, first.title, 449, path="/Library/held.aiff"),
+        lanes.Held(second.artist, second.title, 449, path=str(tmp_path / "Losy Tracks" / "held.mp3")),
+    ], [])
+
+    checked = acquire.check_collection(job, shelf, Reference(), log=lambda line: None)
+
+    assert tools_called(calls) == [], "the collection is read before the daemon"
+    settled = {record.idx: record for record in job.records()}
+    assert settled[first.idx].status == state.FOUND_IN_LIBRARY
+    assert list(checked) == [second.idx]
+    assert checked[second.idx].path.endswith("held.mp3")
+    assert settled[second.idx].replaces.endswith("held.mp3")
+
+
 def test_a_track_already_in_the_collection_is_not_resolved_again(tmp_path):
     """The collection does not change under a pass, so the second pass has the first pass's answer. Asking
     again costs a MusicBrainz reference per held track per pass, which on a 305-track run was five minutes of

@@ -138,14 +138,18 @@ class Application:
             return self._result(job)
 
     def _acquire(self, job: state.Job, shelf, emit) -> None:
+        work = job.execution()
+        lookup = reference.lookup(self.config)
+        say = lambda message: emit(Progress('acquire', message, job.id))
+        say('Checking the collection for requests it already holds.')
+        checked = acquire.check_collection(work, shelf, lookup, log=say, stop_event=self.stop_event)
         emit(Progress('acquire', 'Starting Soulseek and reconciling transfers.', job.id))
         status = self.runtime.start()
         if status.error:
             raise RuntimeError(status.error)
-        acquire.run(self.config, job.execution(), self.runtime.daemon, reference.lookup(self.config),
-                    library=shelf, stream=io.StringIO(), stop_event=self.stop_event,
-                    pause_event=self.pause_event, retry=bool(job.searched()),
-                    log=lambda message: emit(Progress('acquire', message, job.id)),
+        acquire.run(self.config, work, self.runtime.daemon, lookup,
+                    library=shelf, checked=checked, stream=io.StringIO(), stop_event=self.stop_event,
+                    pause_event=self.pause_event, retry=bool(job.searched()), log=say,
                     progress=lambda row: self._transfer_progress(job, row, emit))
 
     def _transfer_progress(self, job: state.Job, row: dict, emit) -> None:

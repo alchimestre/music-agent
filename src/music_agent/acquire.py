@@ -680,6 +680,36 @@ def _prepare(
     return None, held
 
 
+def check_collection(job: state.Job, library: Library, lookup: Lookup, *, log=print,
+                     stop_event=None) -> dict[int, Held | None]:
+    """Settle every request the collection already holds before the daemon is asked anything.
+
+    Returns the records left to search, each with the lossy copy a download would replace.
+    """
+    unsettled = [record for record in job.records()
+                 if record.status in state.LIVE and not record.decided()
+                 and not (record.local_path and Path(record.local_path).is_file())]
+    checked: dict[int, Held | None] = {}
+    touched: list[state.Record] = []
+    for record in unsettled:
+        if stop_event is not None and stop_event.is_set():
+            break
+        try:
+            outcome, upgrade = _prepare(job, record, lookup, library, log)
+        except Exception as error:          # noqa: BLE001 — the pass asks this track again
+            log(f"[{record.idx}] {record.label}: collection check failed — {type(error).__name__}: {error}")
+            continue
+        touched.append(record)
+        if outcome is None:
+            checked[record.idx] = upgrade
+    if touched:
+        job.write_records(touched)
+    held = len(touched) - len(checked)
+    if held:
+        log(f"{held} already in the collection — not searched")
+    return checked
+
+
 class Pass:
     """One pass over a job's records: the network, the pace, and the ignore list inside it.
 
@@ -688,8 +718,8 @@ class Pass:
     """
 
     def __init__(self, config: Config, job: state.Job, daemon: Daemon, lookup: Lookup, *,
-                 library: Library | None = None, log=print, sleep=None,
-                 clock=time.monotonic, retry: bool = False, stop_event=None,
+                 library: Library | None = None, checked: dict[int, Held | None] | None = None,
+                 log=print, sleep=None, clock=time.monotonic, retry: bool = False, stop_event=None,
                  pause_event=None, progress=None) -> None:
         self.job = job
         self.daemon = daemon
@@ -700,6 +730,7 @@ class Pass:
         # one request a second, so lookups queue here rather than race inside a library not written for it.
         self.lookup = one_at_a_time(lookup)
         self.library = library
+        self.checked = checked or {}
         self.log = log
         self.sleep = sleep or daemon.settle
         self.clock = clock
@@ -762,7 +793,10 @@ class Pass:
                                  state.IMPORTED, state.RETRY_LATER} or in_a_lane(self.lanes, record.local_path):
                 return Outcome.ALREADY_DOWNLOADED
 
-        outcome, upgrade = _prepare(job, record, lookup, library, log)
+        if record.idx in self.checked:
+            outcome, upgrade = None, self.checked[record.idx]
+        else:
+            outcome, upgrade = _prepare(job, record, lookup, library, log)
         if outcome is not None:
             return outcome
 
@@ -911,6 +945,7 @@ def run(
     lookup: Lookup,
     *,
     library: Library | None = None,
+    checked: dict[int, Held | None] | None = None,
     log=print,
     sleep=None,
     clock=time.monotonic,
@@ -942,7 +977,7 @@ def run(
     def say(line: str) -> None:
         bar.say(line)
 
-    pass_ = Pass(config, job, daemon, lookup, library=library, log=say, sleep=sleep,
+    pass_ = Pass(config, job, daemon, lookup, library=library, checked=checked, log=say, sleep=sleep,
                  clock=clock, retry=retry, stop_event=stop_event, pause_event=pause_event,
                  progress=progress)
     summary = pass_.summary

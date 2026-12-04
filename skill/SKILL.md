@@ -191,8 +191,9 @@ music-agent acquire --tracks <file|dir|URL> --name <what to call the run>
 Read what it prints. Each track takes its **reference** from the source, or resolves one from MusicBrainz when
 the source states no length, searches Soulseek, and either settles, lands in review, or comes back with nothing
 usable. A credit of several artists is searched whole, then one artist at a time until a file is takeable, and
-one credited artist in a peer's path is enough to match. Tracks the collection already holds are skipped there
-and then, so a run costs nothing for music that is already in the collection.
+one credited artist in a peer's path is enough to match. Before the daemon is asked anything, every unsettled
+track is checked against the collection, and the ones it already holds are settled there, so a run costs
+nothing for music that is already in the collection.
 
 A pass shows its position while it runs: one line rewritten in place at a terminal, and one line per track as
 it settles when the output is captured — which is the form a harness reads back. Each line carries the count,

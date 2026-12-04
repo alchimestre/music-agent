@@ -30,12 +30,16 @@ def one_pass(config: config_module.Config, job: state.Job, *, retry: bool,
     daemon = slsk.Daemon(config)
     # Reading the library after opening the socket can let upload events fill it and drop the connection.
     shelf = library.open(config)
+    work = job.execution()
+    lookup = reference.lookup(config)
+    # Before the socket opens, for the same reason: the check waits on MusicBrainz, not the daemon.
+    checked = acquire.check_collection(work, shelf, lookup, log=log)
     daemon.ensure()
     _ready(daemon, config)
     stage("acquire", f"{len(job.records())} tracks · pass {attempt}{' · retry' if retry else ''}",
           stream=stream)
-    return acquire.run(config, job.execution(), daemon, reference.lookup(config),
-                       library=shelf, retry=retry, log=log, stream=stream, progress=progress)
+    return acquire.run(config, work, daemon, lookup, library=shelf, checked=checked, retry=retry,
+                       log=log, stream=stream, progress=progress)
 
 
 def _ready(daemon: slsk.Daemon, config: config_module.Config) -> None:
