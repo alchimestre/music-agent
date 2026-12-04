@@ -20,6 +20,7 @@ from typing import Protocol
 
 from . import reference
 from .config import Config, MissingCredential
+from .parsing import latin
 from .rules import Request
 
 # A fingerprint match below this is not trusted: the one sub-0.9 match that was checked resolved to a
@@ -152,7 +153,7 @@ class Discogs(Protocol):
 
 def from_filename(request: Request) -> Identified:
     """The last resort: the name is all there is."""
-    return Identified(title=request.title, artist=request.artist, source="filename")
+    return Identified(title=latin(request.title), artist=latin(request.artist), source="filename")
 
 
 def _distance(candidate: Candidate, seconds: int | None) -> tuple[int, float]:
@@ -227,18 +228,19 @@ def _identify(path: Path, request: Request, *, hearing: Hearing, matches: Matche
         found = best(matches.match(fingerprint, seconds), seconds)
         if found is not None:
             log(f"      the fingerprint answers: {found.title!r}")
-            return replace(_in_full(found, brainz, discogs=discogs, source="fingerprint"), seconds=seconds)
+            return replace(_in_full(found, brainz, request, discogs=discogs, source="fingerprint"),
+                           seconds=seconds)
 
     found = best(brainz.search(request), seconds)
     if found is not None:
         log(f"      a text search answers: {found.title!r}")
-        return replace(_in_full(found, brainz, discogs=discogs, source="search"), seconds=seconds)
+        return replace(_in_full(found, brainz, request, discogs=discogs, source="search"), seconds=seconds)
 
     log("      nothing in MusicBrainz — the filename has to do")
     return replace(from_filename(request), seconds=seconds)
 
 
-def _in_full(candidate: Candidate, brainz: Brainz, *, discogs: Discogs | None = None,
+def _in_full(candidate: Candidate, brainz: Brainz, request: Request, *, discogs: Discogs | None = None,
              source: str) -> Identified:
     """Ask MusicBrainz about the found recording, and the two services about its genres.
 
@@ -252,10 +254,10 @@ def _in_full(candidate: Candidate, brainz: Brainz, *, discogs: Discogs | None = 
     artist = " & ".join(detail.artists or candidate.artists)
     title = detail.title or candidate.title
     return Identified(
-        title=title,
-        artist=artist,
+        title=latin(title, request.title),
+        artist=latin(artist, request.artist),
         album=candidate.album or detail.album or release.title,
-        album_artist=album_artist(release, candidate),
+        album_artist=latin(album_artist(release, candidate)),
         year=release.date[:4],
         label=release.label,
         catalog_number=release.catalog_number,

@@ -320,6 +320,8 @@ music-agent process
 Identifies every file from its own sound, converts lossless audio to 16-bit/44.1 kHz AIFF (an AIFF in any
 other format too), normalizes loudness, and writes the tags both collections read. A canonical genre family stays; raw file genres resolve through the taxonomy
 or come off. A lossless upgrade inherits the collection's canonical family.
+Artist, title and file names come out in the Latin alphabet: a name in another script takes the source
+playlist's own Latin name when it has one, and is transliterated otherwise; accented Latin is kept.
 
 A lossy file keeps its own codec, and only two codecs are taken at all — **MP3 and AAC-in-m4a** — because
 those are the only two a rekordbox row can point at. A peer's `.ogg`, `.opus` or `.wma` is refused at the

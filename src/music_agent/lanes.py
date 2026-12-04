@@ -14,7 +14,7 @@ from pathlib import Path
 
 from . import state
 from .config import Config
-from .parsing import fold, parse_filename
+from .parsing import fold, latin, parse_filename
 from .rules import AUDIO_EXTENSIONS, LOSSLESS_EXTENSIONS
 
 
@@ -131,15 +131,26 @@ _UNSAFE = str.maketrans({"/": "-", "\\": "-", ":": "-", "\0": ""})
 
 
 def filename_for(record: state.Record, suffix: str) -> str:
-    """The house convention the library already uses: `Artist - Title`, with the mix in parentheses.
+    """The house convention the library already uses: `Artist - Title`, with the mix in parentheses, in the
+    Latin alphabet.
 
     A white-label request has no artist, so its title stands alone.
     """
+    return _cleaned(latin(_name(record))) + suffix.lower()
+
+
+def own_script_name(record: state.Record, suffix: str) -> str:
+    """The house name in the record's own script, which a Latin name collision falls back to."""
+    return _cleaned(_name(record)) + suffix.lower()
+
+
+def _name(record: state.Record) -> str:
     name = f"{record.artist} - {record.title}" if record.artist else record.title
-    if record.mix:
-        name = f"{name} ({record.mix})"
-    cleaned = " ".join(name.translate(_UNSAFE).split()).strip()
-    return (cleaned or "untitled") + suffix.lower()
+    return f"{name} ({record.mix})" if record.mix else name
+
+
+def _cleaned(name: str) -> str:
+    return " ".join(name.translate(_UNSAFE).split()).strip() or "untitled"
 
 
 @dataclass(frozen=True)
@@ -156,8 +167,9 @@ class Lanes:
         return cls(on_disk)
 
     def file_for(self, record: state.Record) -> Path | None:
-        """The lane file this record would have made, if it is there."""
-        return self.by_stem.get(filename_for(record, ""))
+        """The lane file this record would have made, if it is there: under its own script first, since two
+        names in another script can transliterate to one Latin name, then under its Latin name."""
+        return self.by_stem.get(own_script_name(record, "")) or self.by_stem.get(filename_for(record, ""))
 
 
 def claimed(config: Config, extra: Iterable[str] = ()) -> set[Path]:

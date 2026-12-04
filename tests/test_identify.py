@@ -187,6 +187,25 @@ def test_the_filename_is_the_last_resort(tmp_path):
     assert found.album == "" and found.recording_id == ""
 
 
+def test_a_name_from_musicbrainz_in_another_script_takes_the_latin_one_the_request_used(tmp_path):
+    found = identify.identify(
+        tmp_path / "x.aiff", request(artist="Shortparis", title="Strashno"), hearing=listening(),
+        matches=matches(0.98, candidate(title="Страшно", artists=("Шортпарис",))),
+        brainz=brainz(recording=candidate(title="Страшно", artists=("Шортпарис",))),
+    )
+    assert (found.artist, found.title) == ("Shortparis", "Strashno")
+
+
+def test_with_no_latin_name_anywhere_the_letters_are_transliterated_and_accents_kept(tmp_path):
+    found = identify.identify(
+        tmp_path / "x.aiff", request(artist="محمد", title="Nishtemân"), hearing=listening(),
+        matches=matches(0.98, candidate(title="Nishtemân", artists=("محمد",))),
+        brainz=brainz(recording=candidate(title="Nishtemân", artists=("محمد",))),
+    )
+    assert found.artist.isascii() and found.artist
+    assert found.title == "Nishtemân"
+
+
 def test_a_file_that_cannot_be_listened_to_falls_straight_through(tmp_path):
     found = identify.identify(
         tmp_path / "x.aiff", request(), hearing=deaf(), matches=matches(0.99, candidate()),

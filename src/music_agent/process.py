@@ -23,7 +23,7 @@ from mutagen import MutagenError
 
 from . import genre, identify, state, tag
 from .config import Config
-from .lanes import Lanes, filename_for
+from .lanes import Lanes, filename_for, own_script_name
 from .parsing import artists_conflict, fold
 from .rules import LOSSLESS_EXTENSIONS
 
@@ -332,9 +332,13 @@ def _placement(config: Config, record: state.Record, *, run: Runner) -> tuple[Pa
     suffix = source.suffix.lower()
     lossless = suffix.lstrip(".") in LOSSLESS_EXTENSIONS
     folder = config.lossless if lossless else config.lossy
-    target = folder / filename_for(record, ".aiff" if lossless else suffix)
-    if target.exists():
-        raise NameTaken(target)
+    named = filename_for(record, ".aiff" if lossless else suffix)
+    own = folder / own_script_name(record, ".aiff" if lossless else suffix)
+    if own.exists():
+        raise NameTaken(own)
+    # Two names in other scripts can share a Latin one: the second keeps its own script rather than being
+    # taken for the first and deleted.
+    target = own if (folder / named).exists() else folder / named
     stream = _audio_stream(config, source, run=run)
     if stream is None:
         raise Unreadable(f"the file is not audio ffmpeg can read: {source.name}")

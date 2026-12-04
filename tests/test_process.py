@@ -181,6 +181,25 @@ def test_a_name_with_nothing_in_it_still_has_one():
     assert lanes.filename_for(state.Record(idx=1, artist="", title="   "), ".aiff") == "untitled.aiff"
 
 
+def test_a_name_in_another_script_is_named_in_latin_letters():
+    record = state.Record(idx=1, artist="Ros Serey Sothea", title="រំពឹង! រំពឹង!")
+    named = lanes.filename_for(record, ".mp3")
+    assert named.isascii() and named.startswith("Ros Serey Sothea - ") and "!" in named
+
+
+def test_a_file_placed_under_its_own_script_is_still_found(tmp_path):
+    record = state.Record(idx=1, artist="Шортпарис", title="Страшно")
+    placed = tmp_path / "Шортпарис - Страшно.aiff"
+    assert lanes.Lanes({placed.stem: placed}).file_for(record) == placed
+
+
+def test_a_file_under_its_own_script_wins_over_another_track_with_the_same_latin_name(tmp_path):
+    record = state.Record(idx=1, artist="Шортпарис", title="Страшно")
+    own = tmp_path / "Шортпарис - Страшно.aiff"
+    other = tmp_path / "Shortparis - Strashno.aiff"
+    assert lanes.Lanes({other.stem: other, own.stem: own}).file_for(record) == own
+
+
 # ── the lanes ────────────────────────────────────────────────────────────────
 
 
@@ -221,6 +240,24 @@ def test_a_lossless_file_is_converted_into_the_lossless_lane(tmp_path):
     assert not Path(source).exists(), "the source is removed after successful conversion"
     assert job.records()[0].local_path == str(landed), "the record follows the file"
     assert runner.conversion_count == 1
+
+
+def test_a_track_whose_latin_name_another_track_holds_keeps_its_own_script(tmp_path):
+    config = make_config(tmp_path)
+    config.lossless.mkdir(parents=True)
+    other = config.lossless / "Shortparis - Strashno.aiff"
+    other.write_bytes(b"a different track")
+    source = staged(tmp_path, "strashno.flac")
+    record = state.Record(idx=1, artist="Шортпарис", title="Страшно", local_path=source,
+                          status=state.DOWNLOADED, format="flac")
+    job = job_with(config, [record])
+
+    summary = process.run(config, job, tools=process.Tools(runner=FakeRunner()), log=lambda *_: None)
+
+    assert summary.already == []
+    assert other.read_bytes() == b"a different track"
+    assert (config.lossless / "Шортпарис - Страшно.aiff").is_file(), "the second track is kept, not deleted"
+
 
 def test_a_file_already_in_aiff_is_not_converted_again(tmp_path):
     config = make_config(tmp_path)

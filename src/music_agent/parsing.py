@@ -11,6 +11,8 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from anyascii import anyascii
+
 # Artists joined into one credit. The `x` and `versus` forms need their spaces, so that an artist
 # called Malcolm X is not split in two.
 _CREDIT_SEP = re.compile(
@@ -182,6 +184,27 @@ def artists_conflict(wanted: str, heard: str) -> bool:
 
 def _latin(text: str) -> bool:
     return any("a" <= ch <= "z" for ch in fold(text))
+
+
+def latin(name: str, source_name: str = "") -> str:
+    """A name in the Latin alphabet: as it is when it already is, else the source's own name when that one is,
+    else transliterated letter by letter; Latin letters, accents included, are never touched."""
+    if _in_latin(name):
+        return name
+    if source_name and _in_latin(source_name):
+        return source_name
+    return "".join(letter if _latin_letter(letter) else anyascii(letter) or letter for letter in name)
+
+
+def _in_latin(text: str) -> bool:
+    return all(_latin_letter(letter) for letter in text)
+
+
+def _latin_letter(letter: str) -> bool:
+    """Khmer or Devanagari vowel signs are marks, not letters, yet belong to their script all the same."""
+    if letter.isascii() or not (letter.isalpha() or unicodedata.category(letter).startswith("M")):
+        return True
+    return unicodedata.name(letter, "").startswith(("LATIN", "COMBINING"))
 
 
 def bare_title(text: str) -> str:
