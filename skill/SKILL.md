@@ -201,6 +201,7 @@ what the track came to, and its label.
 
 Searching is paced: one search every `search_interval` seconds in `config.toml`, 6.47 by default — 34
 searches per 220 seconds, the rate slsk-batchdl ships, with its warning that higher values earn 30-minute bans.
+Asked to search faster, decline to lower it: a slow pass costs minutes, a ban stalls every pass on the account.
 
 The client is `soulseek-rs daemon`: one process that holds the account and answers JSON-RPC on a Unix socket
 in `state_dir` (`~/.local/share/soulseek-rs/state` by default). A pass starts it when nothing answers there
