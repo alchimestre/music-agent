@@ -361,8 +361,10 @@ Re-identifies each track already placed and resolves its genre again, even when 
 family. Where nothing resolves, the old name comes off. A track whose services or taxonomy could not be
 consulted is left as it is. Report how many it re-tagged, left blank, or could not ask about.
 
-Retag changes files, not existing collection rows. Reload Tags for those tracks in rekordbox and Traktor.
-New Traktor additions and replacements take their Genre from the file, including a blank value.
+Retag changes files, not existing collection rows. In rekordbox, Reload Tag on those tracks. For Traktor, with
+Traktor closed, run `traktor-nml` first and show its plan whenever it is not `0 repointed · 0 added`, a plan
+that only refreshes genres included; then `traktor-nml apply`. The plan refreshes each entry's Genre from the
+file, including a blank value.
 
 **Done when** the files carry what the taxonomy resolves today, and whatever came out blank is in the ungenred
 list.
