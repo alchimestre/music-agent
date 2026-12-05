@@ -402,7 +402,7 @@ def forget_tried(job: Job) -> int:
     """Let the tracks left to retry ask again the peers that failed or refused them; returns how many."""
     records = job.records()
     forgotten = [record for record in records
-                 if record.status == RETRY_LATER and (record.tried or record.refused)]
+                 if record.status == RETRY_LATER and not record.decided() and (record.tried or record.refused)]
     for record in forgotten:
         record.tried.clear()
         record.refused.clear()

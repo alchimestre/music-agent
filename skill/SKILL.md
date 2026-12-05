@@ -312,7 +312,8 @@ ends the loop early. A pass stops outright if the account has another client on 
 stage-by-stage route.
 
 Tried and refused offers are remembered per track across runs, so a track whose peers all failed once stays
-stuck. `acquire --retry --forget-tried` clears that memory for the tracks left to retry, then runs the pass.
+stuck. `acquire --retry --forget-tried` clears that memory for the tracks left to retry, then runs the pass; a
+track already declined, by a person or because every offer was refused, stays closed.
 
 ## 4. Process
 
