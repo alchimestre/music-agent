@@ -58,6 +58,21 @@ def test_records_round_trip(tmp_path):
     assert read_back[1].candidates[0].duration == 528
 
 
+def test_forget_tried_reopens_only_tracks_left_to_retry(tmp_path):
+    job = state.create(make_config(tmp_path), "run")
+    left = a_settled_track(1)
+    left.status = state.RETRY_LATER
+    left.tried, left.refused = ["vinyl_only:a.flac"], ["vinyl_only:a.flac"]
+    kept = a_track_needing_you(2)
+    kept.tried = ["mole:b.aiff"]
+    job.write_records([left, kept])
+
+    assert state.forget_tried(job) == 1
+    read_back = {record.idx: record for record in job.records()}
+    assert (read_back[1].tried, read_back[1].refused) == ([], [])
+    assert read_back[2].tried == ["mole:b.aiff"]
+
+
 def test_a_record_computes_its_own_verdicts(tmp_path):
     """Verdicts come from the rule, so a rule correction reaches every old job."""
     settled = a_settled_track()

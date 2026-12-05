@@ -311,6 +311,9 @@ has not already asked. A `run` is **one pass**; `--passes N` asks for more, and 
 ends the loop early. A pass stops outright if the account has another client on it. `--retry` remains for the
 stage-by-stage route.
 
+Tried and refused offers are remembered per track across runs, so a track whose peers all failed once stays
+stuck. `acquire --retry --forget-tried` clears that memory for the tracks left to retry, then runs the pass.
+
 ## 4. Process
 
 ```

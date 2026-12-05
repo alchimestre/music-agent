@@ -398,6 +398,18 @@ def review_count(records: list[Record], searched: set[int]) -> int:
     return len(_queue_of(records, searched).needs_you)
 
 
+def forget_tried(job: Job) -> int:
+    """Let the tracks left to retry ask again the peers that failed or refused them; returns how many."""
+    records = job.records()
+    forgotten = [record for record in records
+                 if record.status == RETRY_LATER and (record.tried or record.refused)]
+    for record in forgotten:
+        record.tried.clear()
+        record.refused.clear()
+    job.write_records(records)
+    return len(forgotten)
+
+
 def create(config: Config, name: str, records: list[Record] | None = None) -> Job:
     """Start a run. The id leads with a UTC stamp, so the newest run is the last one sorted."""
     from . import store

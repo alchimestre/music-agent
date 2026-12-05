@@ -163,6 +163,8 @@ def _build_parser() -> argparse.ArgumentParser:
                          help="what to call the run (default: the tracklist's own name)")
     acquire.add_argument("--retry", action="store_true",
                          help="a later pass over what failed, preferring peers with free slots")
+    acquire.add_argument("--forget-tried", action="store_true",
+                         help="before the pass, let tracks left to retry ask the peers that failed them again")
 
     commands.add_parser("process", parents=[common],
                         help="convert, place and normalize what was downloaded")
@@ -493,6 +495,8 @@ def _acquire(config: config_module.Config, args: argparse.Namespace) -> int:
         job = _target(config, args, "continue")
         if job is None:
             return 1
+    if args.forget_tried:
+        print(f"{state.forget_tried(job)} tracks left to retry will ask their earlier peers again")
 
     try:
         summary = passes.one_pass(config, job, retry=args.retry)
