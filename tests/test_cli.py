@@ -828,3 +828,19 @@ def test_a_pass_points_the_daemon_at_staging_and_shares_both_lanes(
     assert "no shared files" in output.err
     if redirect_output:
         assert output.out == ""
+
+
+@pytest.mark.parametrize(("status", "failed", "unverified", "code"),
+                         [(state.IMPORTED, 0, 0, 0), (state.TAGGED, 0, 0, 1),
+                          (state.IMPORTED, 1, 0, 1), (state.IMPORTED, 0, 1, 1)])
+def test_an_import_that_reaches_nothing_succeeds_only_when_every_receipt_holds(
+        tmp_path, monkeypatch, status, failed, unverified, code):
+    config_path = make_config(tmp_path)
+    seed(config_path, [state.Record(idx=1, artist="Kiasmos", title="Blurred", status=status)])
+    summary = exporting.Summary(ran=False, failed=failed)
+    refreshed = []
+    monkeypatch.setattr(exporting, "run", lambda config, job, **kwargs: [summary])
+    monkeypatch.setattr(cli_module, "_refresh_import_receipts",
+                        lambda config, job, targets: refreshed.extend(targets) or unverified)
+    assert main(["--config", str(config_path), "import"]) == code
+    assert refreshed, "a run nothing reached still verifies every target's receipt"

@@ -259,7 +259,7 @@ def _import(config: config_module.Config, args: argparse.Namespace) -> int:
     try:
         results = exporting.run(config, job, targets=targets, backup_first=not args.no_backup)
         ran = [target for target, result in zip(targets, results) if result.ran]
-        verification_failures = _refresh_import_receipts(config, job, ran)
+        verification_failures = _refresh_import_receipts(config, job, ran or targets)
     except importing.NotClosed as error:
         print(error, file=sys.stderr)
         return 1
@@ -274,6 +274,9 @@ def _import(config: config_module.Config, args: argparse.Namespace) -> int:
         failed += result.failed
     print()
     if not any(result.ran for result in results):
+        if not failed and not any(record.status == state.TAGGED for record in job.records()):
+            print("nothing new to import: no track in this run is waiting for a collection")
+            return 0
         print(f"nothing received the run — it stays open: music-agent status --job {job.id}",
               file=sys.stderr)
         return 1
