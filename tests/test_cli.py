@@ -830,11 +830,12 @@ def test_a_pass_points_the_daemon_at_staging_and_shares_both_lanes(
         assert output.out == ""
 
 
-@pytest.mark.parametrize(("status", "failed", "unverified", "code"),
-                         [(state.IMPORTED, 0, 0, 0), (state.TAGGED, 0, 0, 1),
-                          (state.IMPORTED, 1, 0, 1), (state.IMPORTED, 0, 1, 1)])
+@pytest.mark.parametrize(("status", "failed", "unverified", "only", "code"),
+                         [(state.IMPORTED, 0, 0, [], 0), (state.TAGGED, 0, 0, [], 1),
+                          (state.IMPORTED, 1, 0, [], 1), (state.IMPORTED, 0, 1, [], 1),
+                          (state.TAGGED, 0, 0, ["--target", "traktor"], 0)])
 def test_an_import_that_reaches_nothing_succeeds_only_when_every_receipt_holds(
-        tmp_path, monkeypatch, status, failed, unverified, code):
+        tmp_path, monkeypatch, status, failed, unverified, only, code):
     config_path = make_config(tmp_path)
     seed(config_path, [state.Record(idx=1, artist="Kiasmos", title="Blurred", status=status)])
     summary = exporting.Summary(ran=False, failed=failed)
@@ -842,5 +843,5 @@ def test_an_import_that_reaches_nothing_succeeds_only_when_every_receipt_holds(
     monkeypatch.setattr(exporting, "run", lambda config, job, **kwargs: [summary])
     monkeypatch.setattr(cli_module, "_refresh_import_receipts",
                         lambda config, job, targets: refreshed.extend(targets) or unverified)
-    assert main(["--config", str(config_path), "import"]) == code
+    assert main(["--config", str(config_path), "import", *only]) == code
     assert refreshed, "a run nothing reached still verifies every target's receipt"

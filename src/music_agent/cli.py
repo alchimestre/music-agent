@@ -274,7 +274,10 @@ def _import(config: config_module.Config, args: argparse.Namespace) -> int:
         failed += result.failed
     print()
     if not any(result.ran for result in results):
-        if not failed and not any(record.status == state.TAGGED for record in job.records()):
+        # Only rekordbox moves a track past TAGGED, so a run without it never waits on tagged work.
+        waiting = any(target.name == "rekordbox" for target in targets) and any(
+            record.status == state.TAGGED for record in job.records())
+        if not failed and not waiting:
             print("nothing new to import: no track in this run is waiting for a collection")
             return 0
         print(f"nothing received the run — it stays open: music-agent status --job {job.id}",
