@@ -769,6 +769,83 @@ def test_a_lossy_copy_held_is_an_upgrade_not_a_skip(tmp_path):
     assert "upgrades" in record.notes
 
 
+def test_an_imported_lossy_copy_a_run_inherits_is_still_an_upgrade(tmp_path):
+    """Runs share work by track, so a new run starts with an earlier run's imported lossy record. That copy
+    is what an upgrade replaces, not a download this run already has."""
+    landed = tmp_path / "staging" / "Kiasmos - Blurred.flac"
+    config, job, daemon, calls = setup(tmp_path, results=GOOD,
+                                       download=f"downloading:transferring:90000:{landed}")
+    landed.write_bytes(b"the lossless one")
+    lossy = config.lossy / "Kiasmos - Blurred.mp3"
+    lossy.parent.mkdir(parents=True, exist_ok=True)
+    lossy.write_bytes(b"the lossy one")
+    record = job.records()[0]
+    record.status = state.IMPORTED
+    record.local_path = str(lossy)
+    job.write_records([record])
+    shelf = library.Library([lanes.Held("Kiasmos", "Blurred", 449, path=str(lossy))], [])
+
+    summary, quiet = pass_once(config, job, daemon, Reference(), calls, shelf=shelf)
+
+    assert summary.downloaded == [1], quiet.lines
+    assert job.records()[0].replaces == str(lossy)
+
+
+def test_an_inherited_lossy_copy_with_no_upgrade_offered_is_not_its_own_replacement(tmp_path):
+    """A search that finds nothing lossless must not leave the lossy copy as both the file and what it replaces:
+    process would retag it and import would refuse it."""
+    config, job, daemon, calls = setup(tmp_path, results=LOSSY_ONLY)
+    lossy = config.lossy / "Kiasmos - Blurred.mp3"
+    lossy.parent.mkdir(parents=True, exist_ok=True)
+    lossy.write_bytes(b"the lossy one")
+    record = job.records()[0]
+    record.status = state.IMPORTED
+    record.local_path = str(lossy)
+    job.write_records([record])
+    shelf = library.Library([lanes.Held("Kiasmos", "Blurred", 449, path=str(lossy))], [])
+
+    pass_once(config, job, daemon, Reference(), calls, shelf=shelf)
+
+    after = job.records()[0]
+    assert (after.status, after.local_path, after.replaces) == (state.IMPORTED, str(lossy), "")
+
+
+def test_a_held_record_with_no_file_is_asked_again(tmp_path):
+    """An older run saved a held track with no path; delivery cannot verify that, so the pass re-resolves it."""
+    config, job, daemon, calls = setup(tmp_path, results=GOOD)
+    lossless = config.lossless / "Kiasmos - Blurred.aiff"
+    lossless.parent.mkdir(parents=True, exist_ok=True)
+    lossless.write_bytes(b"the lossless one")
+    record = job.records()[0]
+    record.status = state.FOUND_IN_LIBRARY
+    record.local_path = ""
+    job.write_records([record])
+    shelf = library.Library([lanes.Held("Kiasmos", "Blurred", 449, path=str(lossless))], [])
+
+    pass_once(config, job, daemon, Reference(), calls, shelf=shelf)
+
+    after = job.records()[0]
+    assert (after.status, after.local_path) == (state.FOUND_IN_LIBRARY, str(lossless))
+
+
+def test_an_inherited_lossy_copy_upgraded_elsewhere_points_at_the_lossless_one(tmp_path):
+    """Another run replaced the lossy file this record names: the record follows the lossless copy now held."""
+    config, job, daemon, calls = setup(tmp_path, results=GOOD)
+    lossless = config.lossless / "Kiasmos - Blurred.aiff"
+    lossless.parent.mkdir(parents=True, exist_ok=True)
+    lossless.write_bytes(b"the lossless one")
+    record = job.records()[0]
+    record.status = state.IMPORTED
+    record.local_path = str(config.lossy / "Kiasmos - Blurred.mp3")
+    job.write_records([record])
+    shelf = library.Library([lanes.Held("Kiasmos", "Blurred", 449, path=str(lossless))], [])
+
+    pass_once(config, job, daemon, Reference(), calls, shelf=shelf)
+
+    after = job.records()[0]
+    assert (after.status, after.local_path) == (state.FOUND_IN_LIBRARY, str(lossless))
+
+
 def test_an_upgrade_inherits_the_collections_curated_genre(tmp_path):
     landed = tmp_path / "staging" / "Kiasmos - Blurred.flac"
     config, job, daemon, calls = setup(tmp_path, results=GOOD,

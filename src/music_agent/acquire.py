@@ -767,6 +767,22 @@ class Pass:
 
     def attempt(self, record: state.Record) -> Outcome:
         """Acquire one track. Returns which of the summary's lists it belongs in."""
+        inherited = record.status == state.IMPORTED and in_a_lane((self.lanes[1],), record.local_path)
+        if not inherited:
+            return self._attempt(record)
+        # An imported lossy copy a later run inherits is what an upgrade replaces, not a download this run has.
+        lossy_path = record.local_path
+        record.status = state.PENDING
+        record.local_path = ""
+        outcome = self._attempt(record)
+        if record.status in state.LIVE and Path(lossy_path).is_file():
+            # Left as both the file and what it replaces, process would retag it and import would refuse it.
+            record.status = state.IMPORTED
+            record.local_path = lossy_path
+            record.replaces = ""
+        return outcome
+
+    def _attempt(self, record: state.Record) -> Outcome:
         job, daemon, lookup, library = self.job, self.daemon, self.lookup, self.library
         log, sleep, clock = self.log, self.sleep, self.clock
         watch, pacer, ledger = self.watch, self.pacer, self.ledger
@@ -778,12 +794,16 @@ class Pass:
             log(f"[{record.idx}] {record.label}: {record.decision} — left alone")
             return Outcome.DECIDED
 
-        if record.status == state.FOUND_IN_LIBRARY:
+        if record.status == state.FOUND_IN_LIBRARY and Path(record.local_path).is_file():
             # The collection check already answered this track, and the collection does not change under a pass.
             # Asking again costs a MusicBrainz reference per track per pass: 130 of the 305 tracks in a run on
             # 2026-10-17 were already held, and every pass spent five minutes re-resolving them to reach the same
             # answer before it searched anything. Checked before the lane file, which a held record points at.
             return Outcome.ALREADY_HELD
+        if record.status == state.FOUND_IN_LIBRARY:
+            # A held record with no file — an older run saved none, or the copy has since gone — is asked again.
+            record.status = state.PENDING
+            record.local_path = ""
 
         if record.local_path and Path(record.local_path).is_file():
             # The file is the truth, not the status: a record this run has already placed must not be searched

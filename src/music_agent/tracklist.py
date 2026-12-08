@@ -48,7 +48,7 @@ def request_for(artist: str, title: str) -> Request:
 
 def from_line(line: str) -> Request | None:
     """One text line. None when it is a comment, a blank, or otherwise nothing to ask for."""
-    text = _LIST_NUMBER.sub("", line.strip(), count=1).strip()
+    text = _LIST_NUMBER.sub(_strip_number, line.strip(), count=1).strip()
     if not text or text.startswith(_COMMENT):
         return None
     artist, separator, title = text.partition(" - ")
@@ -58,6 +58,13 @@ def from_line(line: str) -> Request | None:
     if not title.strip():
         return None
     return request_for(artist, title)
+
+
+def _strip_number(match: re.Match) -> str:
+    # `747 - Aurora Centralis` is an artist: a ` - ` number only goes when the artist's own ` - ` follows it.
+    if match.group(1).strip() == "-" and " - " not in match.string[match.end():]:
+        return match.group(0)
+    return ""
 
 
 def from_csv(lines: list[str], columns: tuple[int, int]) -> list[Request]:

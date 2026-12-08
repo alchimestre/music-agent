@@ -43,6 +43,8 @@ def test_a_bare_number_is_left_alone_because_it_can_be_an_artist():
     MusicBrainz about a different artist — and a wrong reference rejects every correct file."""
     assert tracklist.parse("808 State - Pacific")[0].artist == "808 State"
     assert tracklist.parse("12 Kiasmos - Blurred")[0].artist == "12 Kiasmos"
+    assert tracklist.parse("747 - Aurora Centralis")[0].artist == "747"
+    assert tracklist.parse("12 - Kiasmos - Blurred")[0].artist == "Kiasmos"
 
 
 def test_comments_and_blank_lines_are_skipped():
