@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from argparse import ArgumentTypeError, Namespace
 from io import StringIO
 from pathlib import Path
@@ -845,3 +846,30 @@ def test_an_import_that_reaches_nothing_succeeds_only_when_every_receipt_holds(
                         lambda config, job, targets: refreshed.extend(targets) or unverified)
     assert main(["--config", str(config_path), "import", *only]) == code
     assert refreshed, "a run nothing reached still verifies every target's receipt"
+
+
+def test_admit_prints_the_job_as_one_json_line(tmp_path, monkeypatch, capsys):
+    config_path = make_config(tmp_path)
+    job = state.create(config_module.load(config_path), "run")
+    monkeypatch.setattr("music_agent.spotify_source.admit", lambda config, source: job)
+
+    assert main(["--config", str(config_path), "spotify", "admit", "37i9dQZF1DWXRqgorJj26U"]) == 0
+
+    out = capsys.readouterr().out
+    assert len(out.splitlines()) == 1
+    assert json.loads(out) == {"job_id": job.id, "finished": False, "searched": False}
+
+
+def test_admit_failure_is_named_on_stderr_and_exits_nonzero(tmp_path, monkeypatch, capsys):
+    config_path = make_config(tmp_path)
+
+    def refuse(config, source):
+        raise ValueError("Spotify playlist has no supported tracks to admit.")
+
+    monkeypatch.setattr("music_agent.spotify_source.admit", refuse)
+
+    assert main(["--config", str(config_path), "spotify", "admit", "37i9dQZF1DWXRqgorJj26U"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "no supported tracks" in captured.err

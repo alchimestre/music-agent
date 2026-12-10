@@ -335,3 +335,43 @@ def test_a_preview_reads_the_playlist_without_taking_the_writer_lock(tmp_path, m
 
     assert report["playlist"]["id"] == PLAYLIST["id"]
     assert entered == [], "a read-only preview took the exclusive writer lock"
+
+
+def lane_config(config, tmp_path):
+    return SimpleNamespace(state_root=config.state_root, export_targets=(),
+                           lossless=tmp_path / 'lossless', lossy=tmp_path / 'lossy')
+
+
+def test_no_export_targets_removes_tracks_placed_in_lanes(setup_reconcile, tmp_path):
+    config, job, _, records, remote = setup_reconcile
+    lanes = lane_config(config, tmp_path)
+    lanes.lossless.mkdir()
+    for record in records:
+        path = lanes.lossless / f"{record['idx']}.aiff"
+        path.touch()
+        record.update(status=state.IMPORTED, local_path=str(path), delivered=False, deliveries={})
+
+    report = spotify_reconcile.reconcile(lanes, job, apply=True)
+
+    assert report['removed'] == 3
+    assert remote.tracks == [EXTRA]
+
+
+def test_no_export_targets_refuses_tracks_outside_lanes_or_missing(setup_reconcile, tmp_path):
+    config, job, _, records, remote = setup_reconcile
+    lanes = lane_config(config, tmp_path)
+    lanes.lossless.mkdir()
+    outside = tmp_path / 'elsewhere' / '1.aiff'
+    outside.parent.mkdir()
+    outside.touch()
+    placed = lanes.lossless / '3.aiff'
+    placed.touch()
+    paths = {1: outside, 2: lanes.lossless / '2.aiff', 3: placed}
+    for record in records:
+        record.update(status=state.IMPORTED, local_path=str(paths[record['idx']]), delivered=False, deliveries={})
+
+    report = spotify_reconcile.reconcile(lanes, job, apply=True)
+
+    assert report['eligible_uris'] == [B]
+    assert report['removed'] == 1
+    assert remote.tracks == [A, A, EXTRA]

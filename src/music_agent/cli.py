@@ -235,6 +235,9 @@ def _build_parser() -> argparse.ArgumentParser:
     spotify_reconcile.add_argument("--scope", choices=("acquired", "delivered"), default="acquired",
                                     help="limit removal to newly acquired tracks, or include delivered tracks "
                                          "the run only found already held")
+    spotify_admit = spotify_commands.add_parser(
+        "admit", parents=[common], help="admit a playlist as a job and print its id as JSON")
+    spotify_admit.add_argument("source", help="playlist URL, URI, ID or exact account playlist name")
 
     return parser
 
@@ -880,12 +883,17 @@ def _spotify(args: argparse.Namespace) -> int:
 
 
 def _spotify_operation(config: config_module.Config, args: argparse.Namespace) -> int:
-    from . import spotify_reconcile, spotify_workflow
+    from . import spotify_reconcile, spotify_source, spotify_workflow
 
     def emit(event: dict) -> None:
         print(f"{event['stage']}: {event['message']}", file=sys.stderr, flush=True)
 
     try:
+        if args.spotify_command == "admit":
+            with operations.lock(config.state_root):
+                job = spotify_source.admit(config, args.source)
+            print(json.dumps({"job_id": job.id, "finished": job.finished(), "searched": bool(job.searched())}))
+            return 0
         if args.spotify_command == "reconcile":
             job = operations.find_job(config, getattr(args, "job", None))
             result = spotify_reconcile.reconcile(config, job, apply=args.apply, scope=args.scope)
@@ -917,7 +925,7 @@ def _receipt_summary(report: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
-    if args.command == "spotify" and args.spotify_command not in {"run", "reconcile"}:
+    if args.command == "spotify" and args.spotify_command not in {"run", "reconcile", "admit"}:
         return _spotify(args)
     try:
         config = config_module.load(getattr(args, "config", None))

@@ -1,5 +1,6 @@
 import contextlib
 from collections import Counter
+from pathlib import Path
 
 from . import operations, receipts, spotify_account, spotify_source, state, store
 
@@ -178,7 +179,9 @@ def _records_by_index(receipt: dict) -> tuple[dict[int, dict], str | None]:
 
 
 def _delivered(record: dict, config) -> bool:
-    if record.get("delivered") is not True or not config.export_targets:
+    if not config.export_targets:
+        return _placed_in_lanes(record, config)
+    if record.get("delivered") is not True:
         return False
     deliveries = record.get("deliveries")
     if not isinstance(deliveries, dict):
@@ -186,6 +189,17 @@ def _delivered(record: dict, config) -> bool:
     return all(isinstance(deliveries.get(target), dict)
                and deliveries[target].get("status") == "success"
                for target in config.export_targets)
+
+
+def _placed_in_lanes(record: dict, config) -> bool:
+    local_path = record.get("local_path")
+    if record.get("status") not in state.FINISHED or not isinstance(local_path, str):
+        return False
+    path = Path(local_path)
+    if not path.is_file():
+        return False
+    resolved = path.resolve()
+    return any(resolved.is_relative_to(lane.resolve()) for lane in (config.lossless, config.lossy))
 
 
 def _apply(job, source, before, eligible, occurrences, report, scope):
