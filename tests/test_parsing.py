@@ -11,6 +11,7 @@ import pytest
 from music_agent.parsing import (
     appears_in,
     artist_appears,
+    bare_title,
     credits,
     extract_mix,
     fold,
@@ -147,6 +148,12 @@ def test_a_request_with_no_artist_matches_nobody():
 def test_a_trailing_credit_is_not_the_mix():
     assert extract_mix("Six (Center of The Universe Remix) (feat. MD Pallavi)") == "Center of The Universe Remix"
     assert extract_mix("Six (feat. MD Pallavi)") == ""
+
+
+def test_the_bare_title_drops_a_credit_on_either_side_of_the_mix():
+    assert bare_title("Mask Off (feat. Kendrick Lamar) (Remix)") == "Mask Off"
+    assert bare_title("Six (Center of The Universe Remix) (feat. MD Pallavi)") == "Six"
+    assert bare_title("Very Never (My Mind Extends) (Edit)") == "Very Never (My Mind Extends)"
 
 
 def test_containment_is_on_word_boundaries_not_substrings():

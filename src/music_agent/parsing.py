@@ -70,9 +70,14 @@ def extract_mix(name: str) -> str:
     that remix.
     """
     for group in reversed(_PARENTHESISED.findall(name)):
-        if fold(group).split(" ")[0] not in _CREDITS:
+        if not is_credit(group):
             return group.strip()
     return ""
+
+
+def is_credit(group: str) -> bool:
+    """Whether a parenthesised group credits somebody — `(feat. X)`, `(ft X)`, `(with X)`."""
+    return fold(group).split(" ")[0] in _CREDITS
 
 
 def strip_code_tail(name: str) -> str:
@@ -213,7 +218,15 @@ def bare_title(text: str) -> str:
     One definition, because the search query, the name matching in `rules` and the tracklist reader
     must agree about where a title ends.
     """
-    return _TRAILING_PARENS.sub("", strip_code_tail(text)).strip()
+    title = strip_code_tail(text)
+    mix_taken = False
+    while group := _TRAILING_PARENS.search(title):
+        credit = is_credit(group.group())
+        if mix_taken and not credit:
+            break
+        mix_taken = mix_taken or not credit
+        title = title[: group.start()]
+    return title.strip()
 
 
 def split_version(title: str) -> tuple[str, str]:
