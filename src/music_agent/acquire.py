@@ -18,7 +18,7 @@ from . import peers, progress as progress_bar, reference, rules, slsk, state
 from .config import Config
 from .lanes import Held
 from .library import Library
-from .parsing import search_queries
+from .parsing import fallback_query, search_queries
 from .reference import Lookup
 from .rules import Candidate
 from .slsk import Daemon, DaemonError
@@ -398,10 +398,14 @@ def search(daemon: Daemon, record: state.Record, *, later_pass: bool,
     request = record.request
     tried = set(record.tried)
     found: list[Candidate] = []
-    for query in search_queries(record.artist, record.title):
+    queries = search_queries(record.artist, record.title)
+    for query in queries:
         if pacer is not None:
             pacer.wait()
         offered = daemon.search(query, timeout=slsk.SEARCH_TIMEOUT)
+        fallback = fallback_query(record.artist, record.title)
+        if not offered and fallback is not None and fallback not in queries:
+            queries.append(fallback)
         candidates = (candidate for candidate in map(candidate_of, offered) if candidate is not None)
         batch = list(islice(candidates, MAX_RESULTS))
         found.extend(batch)

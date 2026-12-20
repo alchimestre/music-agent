@@ -14,6 +14,7 @@ from music_agent.parsing import (
     bare_title,
     credits,
     extract_mix,
+    fallback_query,
     fold,
     is_remix,
     mix_matches,
@@ -304,6 +305,12 @@ def test_a_credit_of_several_artists_is_also_asked_one_artist_at_a_time():
         "soundwalk collective reverse discourse",
         "alif hilal reverse discourse",
     ]
+
+
+def test_the_fallback_query_keeps_the_longest_word_of_the_first_artist():
+    assert fallback_query("Kendrick Lamar", "man at the garden") == "kendrick man at the garden"
+    assert fallback_query("Depeche Mode, Someone Else", "Personal Jesus") == "depeche personal jesus"
+    assert fallback_query("Kiasmos", "Blurred") is None
 
 
 # -- the filename ----------------------------------------------------------

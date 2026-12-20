@@ -403,6 +403,20 @@ def search_queries(artist: str, title: str) -> list[str]:
     return list(dict.fromkeys([search_query(artist, title), *alone]))
 
 
+def fallback_query(artist: str, title: str) -> str | None:
+    """The longest word of the first credited artist, and the title: asked when the whole credit answered nothing.
+
+    The Soulseek server answers some multi-word artist phrases with nothing at all (`kendrick lamar`,
+    `depeche mode`) while one word of the name and the title find the files. A single-word artist has
+    nothing to drop.
+    """
+    named = credits(artist)
+    words = fold(named[0]).split() if named else []
+    if len(words) <= 1:
+        return None
+    return fold(f"{max(words, key=len)} {bare_title(title)}")
+
+
 @dataclass(frozen=True)
 class ParsedName:
     """What a peer's path says about itself."""

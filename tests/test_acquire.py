@@ -717,6 +717,24 @@ def test_a_credit_is_asked_one_artist_at_a_time_until_a_file_is_takeable(tmp_pat
     assert found[-1].user == "peerB"
 
 
+def test_a_query_answered_with_nothing_is_retried_with_one_word_of_the_artist(tmp_path):
+    _, job, daemon, _ = setup(tmp_path, results=GOOD)
+    record = job.records()[0]
+    record.artist = "Kiasmos Band"
+    asked = []
+
+    def by_query(query, *, timeout):
+        asked.append(query)
+        return [] if query == "kiasmos band blurred" else GOOD
+
+    daemon.search = by_query
+
+    found = acquire.search(daemon, record, later_pass=False)
+
+    assert asked == ["kiasmos band blurred", "kiasmos blurred"]
+    assert found
+
+
 def test_a_file_offered_under_multiple_queries_appears_once_in_the_queue(tmp_path):
     _, job, _, _ = setup(tmp_path, results=[])
     record = job.records()[0]
