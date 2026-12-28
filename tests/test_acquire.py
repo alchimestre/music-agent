@@ -307,6 +307,76 @@ def test_the_file_on_disk_wins_over_a_server_that_says_not_found(tmp_path):
     assert job.records()[0].status == state.DOWNLOADED
 
 
+def stale_download(tmp_path: Path, status: str) -> tuple[dict, Path]:
+    path = tmp_path / "staging" / "Old - Left.flac"
+    entry = {
+        "username": "oldPeer", "filename": "Music\\Old - Left.flac", "token": 1, "size": 12,
+        "queue_position": None, "metadata": {}, "status": {"state": status},
+        "_script": [{"status": status, "connection_state": "", "bytes": 0,
+                     "local_path": str(path), "total": None}],
+        "_step": 0, "_local": str(path),
+    }
+    return entry, path
+
+
+def test_a_pass_cancels_a_transfer_an_earlier_pass_left(tmp_path):
+    config, job, daemon, calls = setup(tmp_path, results=GOOD)
+    entry, path = stale_download(tmp_path, "in_progress")
+    daemon.downloads_by_key[("oldPeer", "Music\\Old - Left.flac")] = entry
+    part = Path(str(path) + ".part")
+    part.write_bytes(b"partial")
+
+    pass_once(config, job, daemon, Reference(), calls)
+
+    cancel = {"username": "oldPeer", "filename": "Music\\Old - Left.flac"}
+    assert ("download.cancel", cancel) in calls
+    assert not part.exists(), "a confirmed cancel also clears the partial it left"
+
+
+def test_a_finished_file_a_forgotten_transfer_left_is_claimed(tmp_path):
+    config, job, daemon, _calls = setup(tmp_path, results=GOOD)
+    landed = config.staging / "Kiasmos - Blurred.flac"
+    landed.write_bytes(b"complete audio")
+    job.append_event(state.TRANSFER_STARTED_EVENT, idx=1, peer="peerA",
+                     remote_file="Music\\Kiasmos - Blurred.flac", local_path=str(landed))
+
+    acquire.settle_transfers(job, daemon, log=lambda *_: None, cancel=False)
+
+    record = job.records()[0]
+    assert record.status == state.DOWNLOADED
+    assert record.local_path == str(landed)
+
+
+def test_a_failed_transfer_that_left_its_finished_file_is_claimed(tmp_path):
+    config, job, daemon, _calls = setup(tmp_path, results=GOOD)
+    entry, landed = stale_download(tmp_path, "failed")
+    landed.write_bytes(b"complete audio")
+    daemon.downloads_by_key[("peerA", "Music\\Kiasmos - Blurred.flac")] = {
+        **entry, "username": "peerA", "filename": "Music\\Kiasmos - Blurred.flac",
+    }
+    job.append_event(state.TRANSFER_STARTED_EVENT, idx=1, peer="peerA",
+                     remote_file="Music\\Kiasmos - Blurred.flac", local_path=str(landed))
+
+    acquire.settle_transfers(job, daemon, log=lambda *_: None, cancel=True)
+
+    record = job.records()[0]
+    assert record.status == state.DOWNLOADED
+    assert record.local_path == str(landed)
+
+
+def test_a_failed_transfer_whose_file_landed_is_claimed_not_retried(tmp_path):
+    landed = tmp_path / "staging" / "Kiasmos - Blurred.flac"
+    config, job, daemon, calls = setup(tmp_path, results=GOOD, download="failed::0:")
+    landed.write_bytes(b"the file arrived anyway")
+
+    summary, quiet = pass_once(config, job, daemon, Reference(), calls)
+
+    record = job.records()[0]
+    assert summary.downloaded == [1], quiet.lines
+    assert record.status == state.DOWNLOADED
+    assert record.local_path == str(landed)
+
+
 def test_a_track_settled_by_hand_is_not_searched_again(tmp_path):
     """The decision axis is what a pass reads, so an answered question is not reopened."""
     config, job, daemon, calls = setup(tmp_path, results=GOOD)
@@ -458,7 +528,8 @@ def test_a_transfer_is_asked_about_on_the_passs_own_interval(tmp_path):
     assert max(slept) < 30, "the server's own thirty-second ask is not obeyed"
     assert sum(slept) == pytest.approx(acquire.QUEUE_BUDGET, abs=0.05), \
         "the waits add up to the budget, not to a multiple of the poll"
-    polls = tools_called(calls)[:tools_called(calls).index("download.cancel")]
+    named = tools_called(calls)
+    polls = named[named.index("download.start"):named.index("download.cancel")]
     assert polls.count("download.list") == len(slept)
 
 
@@ -478,7 +549,8 @@ def test_a_finished_transfer_whose_file_never_appears_is_given_its_grace(tmp_pat
 
     assert summary.failed == [1], "a completed transfer with no file is not the peer's refusal"
     assert sum(slept) == pytest.approx(acquire.FINISHED_GRACE, abs=0.01)
-    polls = tools_called(calls)[:tools_called(calls).index("download.cancel")]
+    named = tools_called(calls)
+    polls = named[named.index("download.start"):named.index("download.cancel")]
     assert polls.count("download.list") == 2, "asked again, then given up on"
 
 
@@ -1347,7 +1419,8 @@ def test_searches_are_spaced_out_rather_than_fired_as_fast_as_the_loop_can(tmp_p
 
     acquire.run(config, job, daemon, Reference(), log=lambda line: None, sleep=sleep, clock=clock)
 
-    assert len(tools_called(calls)) == 4, "the pace must not cost a track its search"
+    assert tools_called(calls) == ["download.list"] + ["search"] * 4, \
+        "the pace must not cost a track its search"
     assert gaps == [3.0, 3.0, 3.0], "four tracks, three gaps, each exactly the interval"
 
 

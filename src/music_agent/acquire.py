@@ -14,7 +14,7 @@ from enum import Enum
 from itertools import islice
 from pathlib import Path
 
-from . import peers, progress as progress_bar, reference, rules, slsk, state
+from . import lanes, peers, progress as progress_bar, reference, rules, slsk, state, sweep
 from .config import Config
 from .lanes import Held
 from .library import Library
@@ -553,15 +553,23 @@ def settle_transfers(job: state.Job, daemon: Daemon, *, log, cancel: bool) -> No
     for event in started:
         key = (str(event.get("peer")), str(event.get("remote_file")))
         download = held.pop(key, None)
+        record = records.get(event.get("idx"))
+        staged = str(event.get("local_path") or "")
         if download is None:
+            # The daemon drops a finished transfer after a minute; a file it left is still the download.
+            if _landed_for(job, record, key, staged, log=log):
+                claimed.append(record)
             continue
         report = transfer_of(download)
+        landed = report.local_path if report.local_path and Path(report.local_path).is_file() else staged
         if report.status != "completed":
-            if cancel and report.status != "cancelled":
+            # A transfer the daemon calls failed can still have left its finished file in staging.
+            if _landed_for(job, record, key, landed, log=log):
+                claimed.append(record)
+            elif cancel and report.status != "cancelled":
                 give_up(job, daemon, Candidate(user=key[0], path=key[1]), log)
             continue
-        record = records.get(event.get("idx"))
-        if _landed_for(job, record, key, report.local_path, log=log):
+        if _landed_for(job, record, key, landed, log=log):
             claimed.append(record)
     if claimed:
         job.write_records(claimed)
@@ -580,6 +588,43 @@ def _landed_for(job: state.Job, record: state.Record | None, key: tuple[str, str
     record_taken(job, record, offered, local_path)
     log(f"[{record.idx}] {record.label}: claimed {local_path} from {key[0]}")
     return True
+
+
+def cancel_foreign_transfers(config: Config, job: state.Job, daemon: Daemon, *, log=print) -> None:
+    """Stop transfers in the daemon that this job never started.
+
+    The daemon resumes every transfer still in its list on its next start. One an earlier pass walked away
+    from would land in staging with no record pointing at it, and one pass runs at a time, so any transfer
+    this job did not start belongs to no live pass.
+    """
+    own = {(str(event.get("peer")), str(event.get("remote_file")))
+           for event in job.events() if event.get("event") == state.TRANSFER_STARTED_EVENT}
+    try:
+        held = daemon.downloads()
+    except DaemonError as error:
+        log(f"could not list the daemon's transfers: {error}")
+        return
+    stale = {key: download for key, download in held.items() if key not in own}
+    if not stale:
+        return
+    named = lanes.claimed(config)
+    for (user, path), download in stale.items():
+        report = transfer_of(download)
+        landed = Path(report.local_path) if report.local_path else None
+        if report.status == "completed":
+            if landed is not None and landed.is_file() and landed.resolve() not in named:
+                landed.unlink(missing_ok=True)
+                log(f"removed a file an earlier pass's transfer left: {landed}")
+            continue
+        try:
+            daemon.cancel(user, path)
+        except Exception as error:              # a courtesy, never a reason to fail the pass
+            log(f"could not cancel {user}: {error}")
+            continue
+        if landed is not None:
+            Path(str(landed) + sweep.PART).unlink(missing_ok=True)
+        name = path.replace("\\", "/").rsplit("/", 1)[-1]
+        log(f"cancelled a transfer an earlier pass started: {user} · {name}")
 
 
 def record_taken(
@@ -726,6 +771,9 @@ class Pass:
                  log=print, sleep=None, clock=time.monotonic, retry: bool = False, stop_event=None,
                  pause_event=None, progress=None) -> None:
         self.job = job
+        self.config = config
+        self._foreign_done = False
+        self._foreign_lock = threading.Lock()
         self.daemon = daemon
         self.stop_event = stop_event
         self.pause_event = pause_event
@@ -752,6 +800,13 @@ class Pass:
 
     def ignored_peers(self) -> list[str]:
         return sorted(self.ledger.ignored())
+
+    def _cancel_foreign(self) -> None:
+        with self._foreign_lock:
+            if self._foreign_done:
+                return
+            self._foreign_done = True
+            cancel_foreign_transfers(self.config, self.job, self.daemon, log=self.log)
 
     def stopped(self) -> bool:
         """Whether nothing more should be asked of the daemon: it died, lost the session, or was stopped."""
@@ -824,6 +879,7 @@ class Pass:
         if outcome is not None:
             return outcome
 
+        self._cancel_foreign()
         found = search(daemon, record, later_pass=later_pass, pacer=pacer, ledger=ledger)
         # Before the peers are filtered: a search that came back at all is the daemon talking, whatever it held.
         watch.answered()
@@ -885,6 +941,10 @@ class Pass:
                 log(f"[{record.idx}] {record.label}: stopped — the end of the pass settles {candidate.user}'s "
                     "transfer")
                 return Outcome.INTERRUPTED
+
+            staged = self.staging / candidate.name
+            if decision is not Move.DONE and staged.is_file():
+                decision, local_path = Move.DONE, str(staged)
 
             if decision is Move.DONE:
                 ledger.delivered(candidate.user)
