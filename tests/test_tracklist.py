@@ -37,6 +37,19 @@ def test_a_numbered_list_entry_is_read():
     assert tracklist.parse("A1 - Kiasmos - Blurred")[0].artist == "Kiasmos"
 
 
+def test_a_lanes_dotfiles_are_not_tracks(tmp_path):
+    lane = tmp_path / "Losy Tracks"
+    lane.mkdir()
+    (lane / "Kiasmos - Blurred.mp3").write_bytes(b"")
+    (lane / "._Kiasmos - Blurred.mp3").write_bytes(b"resource fork")
+    (lane / "._Ghost - Sidecar.m4a").write_bytes(b"resource fork")
+    (lane / ".DS_Store").write_bytes(b"")
+
+    requests = tracklist.from_lane(lane)
+
+    assert [(r.artist, r.title) for r in requests] == [("Kiasmos", "Blurred")]
+
+
 def test_a_bare_number_is_left_alone_because_it_can_be_an_artist():
     """`808 State` is an artist. The asymmetry is deliberate: missing a track number costs a lookup that
     finds nothing and leaves the track review-only, while stripping digits off an artist asks

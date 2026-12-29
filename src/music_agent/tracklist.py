@@ -102,6 +102,8 @@ def from_lane(directory: Path) -> list[Request]:
     """
     requests = []
     for path in sorted(directory.rglob("*")):
+        if path.name.startswith("."):
+            continue
         if path.is_file() and path.suffix.lower().lstrip(".") in AUDIO_EXTENSIONS:
             named = parse_filename(path.name)
             requests.append(Request(artist=named.artist, title=named.title, mix=named.mix))
